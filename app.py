@@ -533,6 +533,8 @@ st.caption(
     "authenticity, legal admissibility, or the identity of a file's creator."
 )
 
+
+
 # --------------------------------------------------
 # TAB 6: AI INVESTIGATION ASSISTANT
 # --------------------------------------------------
@@ -542,8 +544,8 @@ with tab_ai:
 
     st.write(
         "Ask questions about the selected case. "
-        "ProofTrail searches stored events and displays "
-        "potentially relevant supporting evidence."
+        "ProofTrail retrieves relevant records and uses "
+        "Gemma 3 4B to generate an evidence-based summary."
     )
 
     question = st.text_area(
@@ -558,7 +560,9 @@ with tab_ai:
         disabled=not case_id or not question.strip()
     ):
         try:
-            with st.spinner("Searching case evidence..."):
+            with st.spinner(
+                "Searching evidence and consulting Gemma 3 4B..."
+            ):
                 ai_result = investigate(
                     question=question,
                     case_id=case_id,
@@ -566,12 +570,11 @@ with tab_ai:
                 )
 
             st.subheader("Investigation result")
-
             st.info(ai_result["message"])
-
             st.write("Status:", ai_result["status"])
 
             if ai_result["supporting_event_ids"]:
+
                 st.markdown("### Supporting event IDs")
 
                 for event_id in ai_result["supporting_event_ids"]:
@@ -598,6 +601,29 @@ with tab_ai:
                     hide_index=True
                 )
 
+                st.divider()
+                st.markdown("### Gemma AI Investigation Summary")
+
+                ai_summary = ai_result.get("ai_summary")
+
+                if ai_summary and ai_summary["success"]:
+                    st.markdown(ai_summary["summary"])
+
+                    st.caption(
+                        f"Generated using local Ollama model: "
+                        f"{ai_summary['model']}"
+                    )
+
+                elif ai_summary:
+                    st.warning(
+                        "AI summary could not be generated. "
+                        "The retrieved evidence is still available."
+                    )
+                    st.caption(f"Error: {ai_summary['error']}")
+
+                else:
+                    st.warning("No AI summary was returned.")
+
             else:
                 st.warning(
                     "No matching evidence found. "
@@ -605,8 +631,10 @@ with tab_ai:
                 )
 
             st.caption(
-                "Results are based on keyword retrieval from stored records. "
-                "They are investigative leads, not independent proof."
+                "AI-generated summaries are investigative aids. "
+                "Verify all findings against the original evidence. "
+                "A matching record does not independently prove "
+                "that a real-world event occurred."
             )
 
         except Exception as exc:
