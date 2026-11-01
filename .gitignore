@@ -1,0 +1,30 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+.streamlit/secrets.toml
+
+*.db
+*.sqlite
+*.sqlite3
+*.pyc
+
+# Stored evidence
+vault/*
+!vault/*.py
+!vault/__init__.py
+
+# Potentially sensitive data
+chat*.csv
+
+# Local backups
+app_backup*.py
+
+.DS_Store
+
+# Duplicate local files
+__init__ (2).py
+common (2).py
+
+# Generated case-specific proof records
+reports/*.json
