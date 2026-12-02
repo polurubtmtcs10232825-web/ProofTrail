@@ -9,9 +9,7 @@ from pathlib import Path
 
 DATABASE = Path(__file__).resolve().parent.parent / "events.sqlite3"
 
-# Ollama running on the teammate's MacBook
-OLLAMA_URL = "http://10.250.15.149:11434/api/generate"
-OLLAMA_MODEL = "gemma3:4b"
+from .model_config import OLLAMA_URL, OLLAMA_MODEL
 
 
 def tokenize(text):

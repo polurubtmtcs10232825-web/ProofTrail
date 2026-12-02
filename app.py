@@ -34,6 +34,13 @@ import tempfile
 
 import streamlit as st
 from ai_assistant.assistant import investigate
+from vault.blockchain_ledger import (
+    init_blockchain_db,
+    create_block,
+    verify_blockchain,
+)
+from vault.signing_identity import load_or_create_signing_key
+
 from vault.evidence_vault import (
     init_db,
     store_evidence,
@@ -58,6 +65,8 @@ ROOT = Path(__file__).parent
 DB_PATH = ROOT / "prooftrail.sqlite3"
 EVENT_DB_PATH = ROOT / "events.sqlite3"
 VAULT_DIR = ROOT / "vault"
+BLOCKCHAIN_DB_PATH = ROOT / "prooftrail_blockchain.sqlite3"
+SIGNING_KEY_PATH = VAULT_DIR / "keys" / "prooftrail_ed25519.pem"
 
 INGEST_FUNCTIONS = {
     "CDR": ingest_cdr,
@@ -197,6 +206,7 @@ st.set_page_config(
 
 init_db(DB_PATH)
 init_event_db(EVENT_DB_PATH)
+init_blockchain_db(BLOCKCHAIN_DB_PATH)
 
 st.title("ProofTrail")
 st.caption("AI-assisted digital forensics — evidence intake and timeline MVP")
@@ -261,7 +271,42 @@ with tab_upload:
                 received_by=received_by,
                 description=description,
             )
+            try:
+                signing_password = st.secrets["prooftrail_key_password"]
 
+                signing_key = load_or_create_signing_key(
+                    SIGNING_KEY_PATH,
+                    signing_password,
+                )
+
+                registration_record = {
+                    "action": "EVIDENCE_REGISTERED",
+                    "case_id": case_id,
+                    "evidence_id": result["evidence_id"],
+                    "filename": uploaded.name,
+                    "sha256": result["sha256"],
+                    "received_by": received_by,
+                    "description": description,
+                    "registered_at_utc": datetime.now(timezone.utc).isoformat(),
+                }
+
+                block = create_block(
+                    db_path=BLOCKCHAIN_DB_PATH,
+                    records=[registration_record],
+                    actor=received_by,
+                    private_key=signing_key,
+                )
+
+                st.success(
+                    f"Blockchain registration successful: {block['block_id']}"
+                )
+
+            except Exception as blockchain_error:
+                st.error(
+                    "Evidence was stored, but blockchain registration failed. "
+                    "Do not treat this evidence as blockchain-registered."
+                )
+                st.error(str(blockchain_error))
             st.success("Evidence stored.")
             st.code(result["sha256"], language="text")
             st.write(f"Evidence ID: `{result['evidence_id']}`")
@@ -691,6 +736,12 @@ st.caption(
 
 with tab_ai:
     st.subheader("AI Investigation Assistant")
+    selected_model = st.selectbox(
+        "Choose AI model",
+        options=["Local — Gemma 3 4B (Ollama)"],
+        key="prooftrail_model_choice",
+        help="Cloud and comparison providers will be added in a later step."
+    )
 
     st.write(
         "Ask questions about the selected case. "

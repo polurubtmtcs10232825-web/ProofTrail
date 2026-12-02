@@ -1,0 +1,252 @@
+﻿from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
+
+GENESIS_HASH = "0" * 64
+
+
+def canonical_json(data: dict) -> bytes:
+    return json.dumps(
+        data, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+
+
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def calculate_merkle_root(items: list[dict]) -> str:
+    if not items:
+        return sha256_hex(b"")
+
+    level = [sha256_hex(canonical_json(item)) for item in items]
+
+    while len(level) > 1:
+        if len(level) % 2:
+            level.append(level[-1])
+
+        level = [
+            sha256_hex((level[i] + level[i + 1]).encode("ascii"))
+            for i in range(0, len(level), 2)
+        ]
+
+    return level[0]
+
+
+def block_payload(block: dict) -> dict:
+    return {
+        "block_id": block["block_id"],
+        "block_number": block["block_number"],
+        "created_at_utc": block["created_at_utc"],
+        "previous_hash": block["previous_hash"],
+        "merkle_root": block["merkle_root"],
+        "record_count": block["record_count"],
+        "created_by": block["created_by"],
+    }
+
+
+def calculate_block_hash(block: dict) -> str:
+    return sha256_hex(canonical_json(block_payload(block)))
+
+
+def init_blockchain_db(db_path: Path) -> None:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS blocks (
+                block_number INTEGER PRIMARY KEY,
+                block_id TEXT NOT NULL UNIQUE,
+                created_at_utc TEXT NOT NULL,
+                previous_hash TEXT NOT NULL,
+                merkle_root TEXT NOT NULL,
+                record_count INTEGER NOT NULL,
+                created_by TEXT NOT NULL,
+                block_hash TEXT NOT NULL UNIQUE,
+                public_key TEXT NOT NULL,
+                signature TEXT NOT NULL
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS block_records (
+                record_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                block_number INTEGER NOT NULL,
+                record_json TEXT NOT NULL,
+                FOREIGN KEY(block_number) REFERENCES blocks(block_number)
+            )
+        """)
+        conn.commit()
+
+
+def create_block(
+    db_path: Path,
+    records: list[dict],
+    actor: str,
+    private_key: Ed25519PrivateKey,
+) -> dict:
+    if not records:
+        raise ValueError("A block must contain at least one record.")
+
+    if not actor.strip():
+        raise ValueError("Block creator is required.")
+
+    normalized_records = [json.loads(canonical_json(record)) for record in records]
+
+    init_blockchain_db(db_path)
+
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+
+        previous = conn.execute("""
+            SELECT block_number, block_hash
+            FROM blocks ORDER BY block_number DESC LIMIT 1
+        """).fetchone()
+
+        block_number = previous[0] + 1 if previous else 1
+        previous_hash = previous[1] if previous else GENESIS_HASH
+
+        block = {
+            "block_id": "BL-" + uuid.uuid4().hex[:16].upper(),
+            "block_number": block_number,
+            "created_at_utc": datetime.now(timezone.utc).isoformat(),
+            "previous_hash": previous_hash,
+            "merkle_root": calculate_merkle_root(normalized_records),
+            "record_count": len(normalized_records),
+            "created_by": actor.strip(),
+        }
+
+        block_hash = calculate_block_hash(block)
+        signature = private_key.sign(block_hash.encode("ascii")).hex()
+
+        public_key = private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        ).hex()
+
+        conn.execute("""
+            INSERT INTO blocks (
+                block_number, block_id, created_at_utc, previous_hash,
+                merkle_root, record_count, created_by, block_hash,
+                public_key, signature
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            block["block_number"], block["block_id"],
+            block["created_at_utc"], block["previous_hash"],
+            block["merkle_root"], block["record_count"],
+            block["created_by"], block_hash, public_key, signature,
+        ))
+
+        conn.executemany("""
+            INSERT INTO block_records (block_number, record_json)
+            VALUES (?, ?)
+        """, [
+            (block_number, canonical_json(record).decode("utf-8"))
+            for record in normalized_records
+        ])
+
+        conn.commit()
+
+    return {
+        **block,
+        "block_hash": block_hash,
+        "public_key": public_key,
+        "signature": signature,
+    }
+
+
+def verify_blockchain(db_path: Path) -> dict:
+    init_blockchain_db(db_path)
+
+    with sqlite3.connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
+
+        blocks = conn.execute("""
+            SELECT * FROM blocks ORDER BY block_number
+        """).fetchall()
+
+        previous_hash = GENESIS_HASH
+
+        for expected_number, row in enumerate(blocks, start=1):
+            block = dict(row)
+
+            if block["block_number"] != expected_number:
+                return {
+                    "valid": False,
+                    "failed_block": block["block_number"],
+                    "reason": "Block numbering is not continuous.",
+                }
+
+            if block["previous_hash"] != previous_hash:
+                return {
+                    "valid": False,
+                    "failed_block": block["block_number"],
+                    "reason": "Previous block hash does not match.",
+                }
+
+            payload = block_payload(block)
+            calculated_hash = calculate_block_hash(payload)
+
+            if calculated_hash != block["block_hash"]:
+                return {
+                    "valid": False,
+                    "failed_block": block["block_number"],
+                    "reason": "Block hash does not match.",
+                }
+
+            records = conn.execute("""
+                SELECT record_json FROM block_records
+                WHERE block_number = ? ORDER BY record_id
+            """, (block["block_number"],)).fetchall()
+
+            parsed_records = [json.loads(item["record_json"]) for item in records]
+
+            if len(parsed_records) != block["record_count"]:
+                return {
+                    "valid": False,
+                    "failed_block": block["block_number"],
+                    "reason": "Block record count does not match.",
+                }
+
+            if calculate_merkle_root(parsed_records) != block["merkle_root"]:
+                return {
+                    "valid": False,
+                    "failed_block": block["block_number"],
+                    "reason": "Merkle root does not match.",
+                }
+
+            try:
+                public_key = Ed25519PublicKey.from_public_bytes(
+                    bytes.fromhex(block["public_key"])
+                )
+                public_key.verify(
+                    bytes.fromhex(block["signature"]),
+                    block["block_hash"].encode("ascii"),
+                )
+            except (ValueError, InvalidSignature):
+                return {
+                    "valid": False,
+                    "failed_block": block["block_number"],
+                    "reason": "Block signature verification failed.",
+                }
+
+            previous_hash = block["block_hash"]
+
+    return {
+        "valid": True,
+        "checked_blocks": len(blocks),
+        "latest_hash": previous_hash,
+        "reason": "All blocks, Merkle roots, links and signatures verified.",
+    }
