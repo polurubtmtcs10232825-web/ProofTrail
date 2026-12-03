@@ -1,5 +1,7 @@
 # Experimental results
 
+**Current status.** Phase 5 research is closed. Both balanced adapters were evaluated and retained for research. Earlier sections record successive milestones. [Final measurements and deployment decision](PHASE_5_VERIFICATION.md#final-closeout).
+
 **All 45 scheduled held-out requests completed.** Gemma 3 4B returned 15 responses each for A, B and C across five cases and three repetitions. D reused the exact C responses. E ran once per held-out case without a model. The development smoke completed three additional live requests.
 
 The run used Ollama 0.40.19 and model artifact SHA-256 68ceab7e468a31c988b44d5a4984a0e21f58c4f7158c6ce29c1804babac38df7. All quality scores are provisional because the answer key awaits independent review. None of the 30 A/B free-text responses has been independently annotated.
@@ -38,3 +40,17 @@ E matched all seven labeled lead families with no extra families. It was scored 
 ## Result files
 
 The ignored benchmark_runs/heldout directory contains results.json, metrics.csv, experiment_manifest.json, precision-recall.pdf, unsupported-claims.pdf, replay-summary.json, per-case run traces, and 30 unreviewed annotation files. Development traces are in benchmark_runs/development. See [the benchmark guide](RESEARCH_BENCHMARK.md) for reproduction and review.
+
+## Historical experiments and Phase 5 closeout
+
+| Dataset and experiment | Result | Interpretation |
+|---|---|---|
+| Phase 4 v1 structured Gemma vs verifier gate | Precision 33.3% vs 45.5%, recall 18.5% for both | Provisional held-out claim scoring; verification removed some unsupported output |
+| Phase 5 transfer retrieval development | Keyword vs hybrid recall@4 0.991 vs 1.000; precision@4 0.269 vs 0.271 | Exact identifiers dominate this corpus |
+| Compact transfer selector | Citation F1 0.774 on 120 questions; correct abstention 0/25 | Row selection alone did not enforce scope |
+| Two-step smoke | 136 changed tensors, adapter reload succeeded | Demonstrated training capability only |
+| Ten-step expanded development, 120 questions | Base/authored/teacher F1 0/0.500/0.381 | Both adapters missed every positive TRANSFER and CALL_BEFORE |
+| Balanced 54-step strict confirmation, 66 questions | Base/authored/teacher F1 0/0.346/0.373 | Both recovered 3/11 transfer and 6/11 call-before proposals. Time-order recall was 0/10 and 2/10; cross-source recall was 0/15 and 2/15 for authored and teacher respectively |
+
+See [the final comparison](PHASE_5_VERIFICATION.md#final-closeout) for the additional finite-grammar protocol. These datasets and metric definitions differ; each row is a separate experiment.
+In the matched constrained comparison all three arms achieved 66/66 valid responses. Base, authored and teacher F1 were 0, 0.333 and 0.338 respectively. Base had zero exact hits and the adapters recovered 10 and 12 of 32 expected propositions.

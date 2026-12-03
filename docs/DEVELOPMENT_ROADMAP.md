@@ -38,3 +38,9 @@ Measure unsupported findings as a fraction of asserted findings, and report veri
 
 
 **Phase 1B complete.** Canonical case identity and opaque evidence storage are implemented. See [verification](PHASE_1B_VERIFICATION.md). This checkpoint preceded the integrated Phase 1C–1E implementation.
+
+## Phase 5 development status
+
+The transfer selector and hybrid retrieval pilot have measured development results in [Phase 5 verification](PHASE_5_VERIFICATION.md). Next, address abstention and row-position shortcuts on training scenarios, review labels, run the authorized teacher pilot, and compare matched untuned and adapter-equipped Gemma checkpoints. Require measured weight changes and deployed artifact identity before running a final-test study.
+
+Phase 5 closeout and the final matched comparison are in [the verification report](PHASE_5_VERIFICATION.md#final-closeout). Continue with the [Phase 6 controlled discovery design](PHASE_6_ROADMAP.md).

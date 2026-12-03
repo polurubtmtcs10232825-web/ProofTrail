@@ -144,3 +144,19 @@ A **hallucination** is a plausible unsupported statement. The benchmark records 
 **Reproducibility** means another examiner can rerun the comparison with the same sources, model artifact, prompts, settings and scoring rules. The benchmark freezes source hashes in dataset_manifest.json and keeps raw prompts, model outputs, evidence IDs, timings and judgments in an isolated experiment directory. Repetition at temperature zero can still expose latency and execution variability, but it is not evidence of statistical significance.
 
 See [the benchmark guide](RESEARCH_BENCHMARK.md) for the experiment and annotation workflow.
+
+## Learning from the transfer-selection pilot
+
+Suppose a question asks which successful transfer has identifier tx-0-2. Retrieval finds the matching record, but its status is FAILED. A good proposer returns an empty list. Finding the right row and answering the question correctly are separate skills. The development model recovered most requested rows, yet regularly proposed a transfer when it should have abstained.
+
+Hybrid retrieval adds several ways to find records. A literal identifier, shared payer and nearby time can each contribute. A compact alias lets the model cite one of those rows with a short response. The application expands the alias inside the captured case and checks the transaction against the verifier.
+
+An authored label comes from the synthetic case designer. A teacher label comes from another model and must pass the scenario check. QLoRA would adjust a small set of extra weights while keeping the original model frozen and compressed. Comparing authored-only and teacher-assisted runs on the same questions helps measure whether teacher examples add value. No such comparison has been completed. See [dataset engineering](DATASET_ENGINEERING.md) and [training](MODEL_TRAINING.md).
+
+The Gemma follow-up teaches the model to cite a transfer, a call plus payment, or two records in chronological order. An empty list is the expected answer when the evidence cannot answer the question. During fine-tuning, the question and records condition the model, while only answer tokens and the end of the model turn count toward the training loss. Procedural advice is kept in a separate file because a recommended examination step is a different thing from a factual claim about a case. See [the model roadmap](FORENSIC_MODEL_ROADMAP.md).
+
+The 10-step experiment showed why balancing categories alone can be misleading. The training set contained the same number of rows for each claim type, yet every transfer example taught the model to return an empty list. The balanced follow-up teaches both when to cite a transfer and when to abstain. It also distinguishes an explicit request to check a proposition from a request to report a finding. A proposal can correctly cite a failed transfer, while the verifier can correctly refute the proposition that it succeeded.
+
+## What Phase 5 established
+
+Training on structured answers helped Gemma learn how to express a proposal. A grammar can enforce that format directly. Neither method establishes whether the cited records answer the question. Asking to check a failed payment is a useful example: the model may correctly identify the payment, and the verifier may correctly refute the claim of success. Keep those two outcomes separate when interpreting the results. See the [Phase 6 design](PHASE_6_ROADMAP.md).

@@ -1,0 +1,7 @@
+transformers==4.56.2
+peft==0.17.1
+accelerate==1.10.1
+bitsandbytes==0.47.0
+pillow==11.3.0
+sentencepiece==0.2.1
+cryptography==46.0.3

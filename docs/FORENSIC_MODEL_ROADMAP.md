@@ -1,0 +1,9 @@
+# Forensic model roadmap
+
+ProofTrail’s long-term goal is an offline, evidence-grounded research tool for qualified digital forensic examiners. The current prototype ingests specific CSV sources, checks executable claims and independently replays evidence-bound bundles. The expanded Gemma corpus and matching protocol are research preparation.
+
+1. **Validate the present claim pipeline.** Compare the original checkpoint and matched adapters on development tasks. Review source citations, abstention, timestamp uncertainty and question scope with forensic scientists. Freeze the protocol before opening the reserved benchmark.
+2. **Expand examination knowledge.** Build expert-reviewed evidence identification, acquisition, preservation, artifact examination and analysis examples for Windows, Linux, Android, iOS, network captures and memory images. Keep procedural guidance and leads separate from evidence-verified findings. Review advice with qualified examiners before release.
+3. **Connect read-only tools.** Introduce narrowly allowlisted integrations for Autopsy, Volatility, Plaso, ALEAPP, iLEAPP and TShark. Record tool versions, options, input hashes, output hashes and typed provenance. Test replay and case isolation before allowing model-proposed tool requests.
+4. **Separate knowledge from case evidence.** Maintain an offline reference index for vetted manuals and versioned authoritative Indian legal and regulatory sources. Keep that index distinct from provenance-bound case retrieval. Add Hindi, Hinglish and regional language datasets with reviewed translations.
+5. **Release research artifacts.** Publish model and dataset cards, protocol and metrics, known failure classes and reproducible public synthetic benchmarks. Seek independent forensic scientist validation and document release criteria, licensing and sensitive evidence handling.
