@@ -1,28 +1,38 @@
 # ProofTrail MVP
 
-A lightweight, offline-first digital evidence intake prototype.
+ProofTrail is an offline-first digital forensic investigation prototype. It stores uploaded bytes and their SHA-256 digest, ingests CSV records into a timeline, and supports manual claim verification and proof replay. The assistant produces investigative prose. See [the repository audit](docs/REPOSITORY_AUDIT.md) for its verification boundaries.
 
-## Requirements
-- Python 3.11+
-- Windows 11
-- 4 GB RAM is sufficient for this MVP.
-- No local LLM required in the first milestone.
+## Windows PowerShell setup
 
-## Setup (PowerShell)
+The automated baseline targets 64-bit CPython 3.15.2 on Windows. Use a new environment directory outside the checkout. From the repository root, supply the path to that interpreter if the Windows Python alias is unavailable.
+
 ```powershell
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-streamlit run app.py
+$basePython = "$env:LOCALAPPDATA\Python\pythoncore-3.15-64\python.exe"
+& $basePython --version
+& $basePython -m venv ..\prooftrail-env
+..\prooftrail-env\Scripts\Activate.ps1
+python -m pip install -c requirements-win-py315.lock -r requirements-dev.txt
+python -m pip check
+python -m pytest --collect-only -q
+python -m pytest -v
 ```
 
-## What this first milestone does
-- Accepts an evidence file upload.
-- Stores a copy under `vault/<case_id>/`.
-- Calculates SHA-256.
-- Records file metadata in a local SQLite database.
-- Re-hashes stored files to detect later changes.
+For runtime alone, use the same install command with `requirements.txt`. The lock pins the runtime and test dependency graph for the tested platform. If activation is unavailable, invoke the environment’s Scripts\python.exe directly. Use `python -m streamlit run app.py` in a disposable synthetic checkout to launch the UI.
 
-## Important limitations
-This is a prototype, not a validated forensic acquisition tool. A hash proves only that a file has or has not changed relative to the moment it was hashed. It does not establish that the original evidence was authentic. The vault is not yet access-controlled or cryptographically signed. Use fictional test data only.
+## Manual workflows
+
+Default pytest discovery targets the automated suite in `tests/`. The root demonstration scripts execute immediately and use repository-local case state. In a separate disposable checkout containing only synthetic inputs, initialize the application and ingest the fictional sample data first. Run the demonstrations individually as needed.
+
+```powershell
+python test_claim_verifier_manual.py
+python test_proof_engine_manual.py
+python test_ai_assistant_manual.py
+```
+
+The proof demonstration writes JSON. For generated AI summaries, separately install and start Ollama and provision the configured model (default gemma3:4b). The default generation endpoint is localhost:11434. The automated suite requires neither Ollama nor a model.
+
+## Evidence and signing
+
+For signed upload registration, configure a private password of at least 12 characters under `prooftrail_key_password` in the ignored `.streamlit/secrets.toml`. The application creates or opens its encrypted Ed25519 key in `vault/keys/`. Preserve the key and secret securely. Upload registration and timeline ingestion follow separate custody paths.
+
+Use fictional evidence during development. Keep case databases, vault payloads, private chat exports, keys, secrets, and generated reports outside version control. Git ignore rules do not provide access control. SHA-256 checks detect changes relative to intake. Original authenticity, case isolation, and independent evidence-bound replay remain research limitations.

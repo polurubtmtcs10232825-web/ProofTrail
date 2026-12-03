@@ -14,7 +14,7 @@ def test_all_sample_ingestors_and_timeline(tmp_path):
     events = []
     events += ingest_cdr(samples / "cdr.csv", "CASE-001")
     events += ingest_upi(samples / "upi.csv", "CASE-001")
-    events += ingest_chat(samples / "chat.csv", "CASE-001")
+    events += ingest_chat(ROOT / "tests" / "fixtures" / "synthetic_messages.csv", "CASE-001")
     events += ingest_syslog(samples / "syslog.csv", "CASE-001")
     assert len(events) == 8
 
