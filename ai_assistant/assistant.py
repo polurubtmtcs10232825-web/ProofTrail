@@ -4,8 +4,7 @@ from case_registry import require_case
 import re
 import math
 import json
-import urllib.request
-import urllib.error
+from .local_model import generate
 from pathlib import Path
 
 DATABASE = Path(__file__).resolve().parent.parent / "events.sqlite3"
@@ -173,39 +172,11 @@ Include the supporting event IDs from the supplied records.
         "stream": False
     }
 
-    request = urllib.request.Request(
-        OLLAMA_URL,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST"
-    )
-
     try:
-        with urllib.request.urlopen(request, timeout=180) as response:
-            result = json.loads(response.read().decode("utf-8"))
-
-        return {
-            "success": True,
-            "model": OLLAMA_MODEL,
-            "summary": result.get("response", "").strip(),
-            "error": None
-        }
-
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
-        return {
-            "success": False,
-            "model": OLLAMA_MODEL,
-            "summary": None,
-            "error": str(error)
-        }
-
-    except (json.JSONDecodeError, KeyError) as error:
-        return {
-            "success": False,
-            "model": OLLAMA_MODEL,
-            "summary": None,
-            "error": f"Invalid Ollama response: {error}"
-        }
+        summary = generate(OLLAMA_URL, payload).strip()
+        return {"success": True, "model": OLLAMA_MODEL, "summary": summary, "error": None}
+    except (ValueError, OSError) as error:
+        return {"success": False, "model": OLLAMA_MODEL, "summary": None, "error": str(error)}
 
 
 def investigate(question, case_id, limit=10):

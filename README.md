@@ -1,6 +1,6 @@
 # ProofTrail MVP
 
-ProofTrail is an offline-first digital forensic investigation prototype. It stores uploaded bytes and their SHA-256 digest, ingests CSV records into a timeline, and supports manual claim verification and proof replay. The assistant produces investigative prose. See [the repository audit](docs/REPOSITORY_AUDIT.md) for its verification boundaries.
+ProofTrail is an offline-first digital forensic investigation prototype. It stores uploaded bytes and their SHA-256 digest, ingests CSV records into a timeline, and supports manual claim verification and proof replay. The assistant proposes typed claims to the deterministic verifier and keeps its narrative separate from replay-backed findings. See [the repository audit](docs/REPOSITORY_AUDIT.md) for its verification boundaries.
 
 ## Windows PowerShell setup
 
@@ -40,3 +40,7 @@ Use fictional evidence during development. Keep case databases, vault payloads, 
 See [case identity and storage](docs/CASE_IDENTITY_AND_STORAGE.md) for registry, vault and historical-data access.
 
 For a worked fictional transfer and ten viva questions, read the [learning guide](docs/LEARNING_GUIDE.md). The [registration protocol](docs/EVIDENCE_REGISTRATION_AND_PROVENANCE.md) describes recovery states and the [final verification report](docs/PHASE_1_FINAL_VERIFICATION.md) records the tested boundaries.
+
+## Verifier-gated investigation
+
+Use the AI tab with an installed local Ollama model and a configured signing password. Verified assistant claims produce portable proof bundles. The report replays these proofs against trusted in-session receipts and separates verified facts from narrative, investigative leads, and reviewer notes. See [AI investigation and reporting](docs/AI_INVESTIGATION_AND_REPORTING.md).

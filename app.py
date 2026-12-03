@@ -15,6 +15,7 @@ from reportlab.platypus import (
 )
 from xml.sax.saxutils import escape
 import json
+import re
 from datetime import datetime, timezone
 
 from reports.proof_engine import export_bundle, freeze, replay_proof
@@ -29,7 +30,8 @@ from vault.registration import Foundation
 import tempfile
 
 import streamlit as st
-from ai_assistant.assistant import investigate
+from ai_assistant.gated import export_findings, investigate_gated
+from reports.gated_report import literal, report_sections
 from vault.blockchain_ledger import (
     init_blockchain_db,
 )
@@ -50,6 +52,7 @@ ROOT = Path(__file__).parent
 DB_PATH = ROOT / "prooftrail.sqlite3"
 EVENT_DB_PATH = ROOT / "events.sqlite3"
 VAULT_DIR = ROOT / "vault"
+REPORTS_DIR = ROOT / "reports"
 BLOCKCHAIN_DB_PATH = ROOT / "prooftrail_blockchain.sqlite3"
 SIGNING_KEY_PATH = VAULT_DIR / "keys" / "prooftrail_ed25519.pem"
 
@@ -99,6 +102,9 @@ def create_pdf_report(report_text):
         wordWrap="CJK",
     ))
 
+    def pdf_text(value):
+        return escape(re.sub(r"\\([^\w\s])", r"\1", value))
+
     story = []
 
     for line in report_text.splitlines():
@@ -121,25 +127,25 @@ def create_pdf_report(report_text):
 
         if line.startswith("# "):
             story.append(Paragraph(
-                escape(line[2:]),
+                pdf_text(line[2:]),
                 styles["ReportTitle"],
             ))
 
         elif line.startswith("## "):
             story.append(Paragraph(
-                escape(line[3:]),
+                pdf_text(line[3:]),
                 styles["SectionHeading"],
             ))
 
         elif line.startswith("### ") or line.startswith("#### "):
             heading = line.lstrip("# ").strip()
             story.append(Paragraph(
-                f"<b>{escape(heading)}</b>",
+                f"<b>{pdf_text(heading)}</b>",
                 styles["BodyText"],
             ))
 
         elif line.startswith("- "):
-            content = escape(line[2:])
+            content = pdf_text(line[2:])
             story.append(Paragraph(
                 f"&bull; {content}",
                 styles["SmallText"],
@@ -147,7 +153,7 @@ def create_pdf_report(report_text):
 
         else:
             story.append(Paragraph(
-                escape(line),
+                pdf_text(line),
                 styles["SmallText"],
             ))
 
@@ -202,7 +208,8 @@ with st.sidebar:
                            format_func=lambda key: f"{cases[key]} ({key})")
     if st.session_state.get("active_case") != case_id:
         st.session_state.pop("proof_path", None)
-        st.session_state.pop("case_report_text", None)
+        for key in ("show_case_report", "gated_run", "gated_receipts", "manual_receipt", "gated_snapshot"):
+            st.session_state.pop(key, None)
         st.session_state["active_case"] = case_id
     st.caption("Use fictional evidence while developing.")
 tab_upload, tab_evidence, tab_verify, tab_timeline, tab_claims, tab_ai, tab_proof, tab_report, tab_graph = st.tabs(
@@ -555,10 +562,10 @@ def show_decision(result):
     st.write(f"{result['status']} | {result['reason']}")
     for key, label in (("supporting_events", "Supporting records"),
                        ("contradictory_events", "Contradictory records")):
-        if result[key]:
+        if result.get(key):
             st.write(label)
             st.dataframe(result[key], hide_index=True)
-    for warning in result["warnings"]:
+    for warning in result.get("warnings", []):
         st.warning(warning)
 
 
@@ -585,112 +592,62 @@ st.caption(
 
 with tab_ai:
     st.subheader("AI Investigation Assistant")
-    selected_model = st.selectbox(
-        "Choose AI model",
-        options=["Local — Gemma 3 4B (Ollama)"],
-        key="prooftrail_model_choice",
-        help="Cloud and comparison providers will be added in a later step."
-    )
-
-    st.write(
-        "Ask questions about the selected case. "
-        "ProofTrail retrieves relevant records and uses "
-        "Gemma 3 4B to generate an evidence-based summary."
-    )
-
-    question = st.text_area(
-        "Enter your investigation question",
-        placeholder="Example: Find UPI transfers involving 20000",
-        key="ai_question"
-    )
-
-    if st.button(
-        "Investigate",
-        type="primary",
-        disabled=not case_id or not question.strip()
-    ):
+    question = st.text_area("Investigation question", key=f"ai-question-{case_id}")
+    window = st.number_input("Pattern window in minutes", 1, 1440, 30, key="pattern-window")
+    investigated_now = st.button("Investigate", disabled=not question.strip())
+    if investigated_now:
+        st.session_state.pop("gated_run", None)
+        st.session_state.pop("gated_receipts", None)
         try:
-            with st.spinner(
-                "Searching evidence and consulting Gemma 3 4B..."
-            ):
-                ai_result = investigate(
-                    question=question,
-                    case_id=case_id,
-                    limit=10
-                )
-
-            st.subheader("Investigation result")
-            st.info(ai_result["message"])
-            st.write("Status:", ai_result["status"])
-
-            if ai_result["supporting_event_ids"]:
-
-                st.markdown("### Supporting event IDs")
-
-                for event_id in ai_result["supporting_event_ids"]:
-                    st.code(event_id)
-
-                st.markdown("### Matching evidence")
-
-                st.dataframe(
-                    [
-                        {
-                            "Event ID": event["event_id"],
-                            "Time (UTC)": event["event_time_utc"],
-                            "Source": event["source_type"],
-                            "Event": event["event_type"],
-                            "Actor": event["actor"],
-                            "Target": event["target"],
-                            "Amount": event["amount"],
-                            "Message": event["message"],
-                            "Relevance": event["relevance_score"]
-                        }
-                        for event in ai_result["events"]
-                    ],
-                    width="stretch",
-                    hide_index=True
-                )
-
-                st.divider()
-                st.markdown("### Gemma AI Investigation Summary")
-
-                ai_summary = ai_result.get("ai_summary")
-
-                if ai_summary and ai_summary["success"]:
-                    st.markdown(ai_summary["summary"])
-
-                    st.caption(
-                        f"Generated using local Ollama model: "
-                        f"{ai_summary['model']}"
-                    )
-
-                elif ai_summary:
-                    st.warning(
-                        "AI summary could not be generated. "
-                        "The retrieved evidence is still available."
-                    )
-                    st.caption(f"Error: {ai_summary['error']}")
-
-                else:
-                    st.warning("No AI summary was returned.")
-
-            else:
-                st.warning(
-                    "No matching evidence found. "
-                    "This does not prove that the event did not occur."
-                )
-
-            st.caption(
-                "AI-generated summaries are investigative aids. "
-                "Verify all findings against the original evidence. "
-                "A matching record does not independently prove "
-                "that a real-world event occurred."
-            )
-
+            with st.spinner("Retrieving records and checking typed proposals"):
+                run, snapshot = investigate_gated(foundation, case_id, question, window_minutes=window)
+                st.session_state["gated_run"] = run
+                st.session_state["gated_snapshot"] = snapshot
         except Exception as exc:
-            st.error(f"Investigation failed: {exc}")
-VAULT_DIR = ROOT / "vault"
-REPORTS_DIR = ROOT / "reports"
+            st.error(f"Investigation did not run: {exc}")
+
+    run = st.session_state.get("gated_run")
+    if run:
+        if run["model_error"]:
+            st.text(run["model_error"])
+        st.write(f"Model: {run['config']['model']} | Retrieved records: {len(run['retrieved'])}")
+        if run["retrieved"]:
+            with st.expander("Retrieved case records"):
+                st.dataframe(run["retrieved"], hide_index=True)
+        st.markdown("#### Unverified AI narrative")
+        st.text(run["narrative"] or "No narrative produced.")
+        for title, verified in (("Verified proposals", True), ("Other proposals for review", False)):
+            st.markdown(f"#### {title}")
+            for item in run["proposals"]:
+                if (item["decision"]["status"] == "VERIFIED") == verified:
+                    st.json(item["claim"])
+                    show_decision(item["decision"])
+        st.markdown("#### Unverified investigative leads")
+        for index, lead in enumerate(run["patterns"]["leads"], 1):
+            with st.expander(f"{lead['kind']} · lead {index}"):
+                st.dataframe(lead["references"], hide_index=True)
+                for finding in lead["atomic_findings"]:
+                    show_decision(finding["decision"])
+        st.json(run["omission_check"])
+        st.download_button("Download investigation audit JSON", json.dumps(run, indent=2),
+                           file_name=f"{case_id}_investigation.json", mime="application/json")
+        can_sign = any(item["decision"]["status"] == "VERIFIED" for item in
+                       run["proposals"] + [item for lead in run["patterns"]["leads"]
+                                           for item in lead["atomic_findings"]])
+        retry_signing = st.button("Retry proof export", disabled=not can_sign)
+        if can_sign and (investigated_now or retry_signing):
+            try:
+                st.session_state["gated_receipts"] = export_findings(
+                    foundation, st.session_state["gated_snapshot"], run, REPORTS_DIR, signing_key())
+            except Exception as exc:
+                st.error(f"Export unavailable: {exc}")
+        for index, receipt in enumerate(st.session_state.get("gated_receipts", []), 1):
+            path = Path(receipt["path"])
+            if path.is_file():
+                st.code(receipt["digest"])
+                st.download_button(f"Download proof {index}", path.read_bytes(),
+                                   file_name=path.name, key=f"gated-proof-{index}")
+
 
 
 # --------------------------------------------------
@@ -708,7 +665,10 @@ with tab_proof:
             if manifest is not None:
                 REPORTS_DIR.mkdir(parents=True, exist_ok=True)
                 path = REPORTS_DIR / f"{uuid.uuid4()}.ptbundle"
-                fingerprint = export_bundle(path, manifest, signing_key())
+                key = signing_key()
+                fingerprint = export_bundle(path, manifest, key)
+                st.session_state["manual_receipt"] = dict(path=str(path), digest=fingerprint,
+                    key=key.public_key().public_bytes_raw().hex())
                 st.session_state["proof_path"] = (str(path), fingerprint)
         except Exception as exc:
             st.error(f"Bundle generation failed: {exc}")
@@ -759,12 +719,12 @@ with tab_report:
         key="report_title",
     )
 
-    if st.button(
-        "Generate Investigation Report",
-        type="primary",
-        disabled=not case_id,
-        key="generate_case_report",
-    ):
+    reviewer_notes = st.text_area("Reviewer notes", key=f"report-notes-{case_id}")
+    if st.button("Generate Investigation Report", type="primary"):
+        st.session_state["show_case_report"] = True
+
+    report_text = None
+    if st.session_state.get("show_case_report"):
         try:
             # Retrieve case data
             evidence_rows = list_evidence(DB_PATH, case_id)
@@ -778,10 +738,10 @@ with tab_report:
 
             # Start report
             report_lines = [
-                f"# {report_title}",
+                f"# {literal(report_title)}",
                 "",
                 f"**Case ID:** {case_id}",
-                f"**Examiner:** {report_examiner}",
+                f"**Examiner:** {literal(report_examiner)}",
                 f"**Report generated (UTC):** "
                 f"{datetime.now(timezone.utc).isoformat()}",
                 "",
@@ -799,12 +759,12 @@ with tab_report:
             if evidence_rows:
                 for item in evidence_rows:
                     report_lines.extend([
-                        f"### {item['filename']}",
+                        f"### {literal(item['filename'])}",
                         f"- Evidence ID: {item['evidence_id']}",
                         f"- SHA-256: {item['sha256']}",
-                        f"- Received by: {item['received_by']}",
+                        f"- Received by: {literal(item['received_by'])}",
                         f"- Received at (UTC): {item['received_at_utc']}",
-                        f"- Description: {item['description']}",
+                        f"- Description: {literal(item['description'])}",
                         "",
                     ])
             else:
@@ -821,7 +781,7 @@ with tab_report:
 
             if source_counts:
                 for source, count in sorted(source_counts.items()):
-                    report_lines.append(f"- {source}: {count}")
+                    report_lines.append(f"- {literal(source)}: {count}")
             else:
                 report_lines.append("No timeline events found.")
 
@@ -833,115 +793,55 @@ with tab_report:
 
             for event in case_events:
                 report_lines.extend([
-                    f"#### Event ID: {event['event_id']}",
-                    f"- Time (UTC): {event['event_time_utc']}",
-                    f"- Source: {event['source_type']}",
-                    f"- Event type: {event['event_type']}",
-                    f"- Actor: {event['actor']}",
-                    f"- Target: {event['target']}",
-                    f"- Amount: {event['amount']}",
-                    f"- Message: {event['message']}",
-                    f"- Source evidence ID: {event['source_evidence_id']}",
+                    f"#### Event ID: {literal(event['event_id'])}",
+                    f"- Time (UTC): {literal(event['event_time_utc'])}",
+                    f"- Source: {literal(event['source_type'])}",
+                    f"- Event type: {literal(event['event_type'])}",
+                    f"- Actor: {literal(event['actor'])}",
+                    f"- Target: {literal(event['target'])}",
+                    f"- Amount: {literal(event['amount'])}",
+                    f"- Message: {literal(event['message'])}",
+                    f"- Source evidence ID: {literal(event['source_evidence_id'])}",
                     "",
                 ])
 
-            # Include saved proof records for this case
-            report_lines.extend([
-                "## 4. Generated Proof Records",
-                "",
-            ])
+            receipts = list(st.session_state.get("gated_receipts", []))
+            if st.session_state.get("manual_receipt"):
+                receipts.append(st.session_state["manual_receipt"])
+            def render_report():
+                sections = report_sections(foundation, case_id, receipts, run_for_report, reviewer_notes)
+                return "\\n".join([*report_lines, *sections,
+                    "## Scope and limitations", "",
+                    "Findings describe records under the verification rules and are scoped to the "
+                    "snapshot checked when this report was rendered. Evidence authenticity and "
+                    "legal admissibility require separate review."])
 
-            proof_files = sorted(REPORTS_DIR.glob("*.json")) if REPORTS_DIR.exists() else []
-            case_proof_count = 0
-
-            for proof_file in proof_files:
-                try:
-                    proof = json.loads(
-                        proof_file.read_text(encoding="utf-8")
-                    )
-
-                    if proof.get("case_id") != case_id:
-                        continue
-
-                    case_proof_count += 1
-                    result = proof.get("result", {})
-
-                    report_lines.extend([
-                        f"### Proof {case_proof_count}",
-                        f"- Proof ID: {proof.get('proof_id')}",
-                        f"- Created at (UTC): {proof.get('created_at_utc')}",
-                        f"- Claim: `{json.dumps(proof.get('claim', {}), ensure_ascii=False)}`",
-                        f"- Verdict: {result.get('status', 'Unknown')}",
-                        f"- Proof SHA-256: {proof.get('proof_sha256')}",
-                        f"- Event snapshot SHA-256: {proof.get('event_snapshot_sha256')}",
-                        "- Supporting event IDs:",
-                    ])
-
-                    for supporting_event in result.get("supporting_events", []):
-                        report_lines.append(
-                            f"  - {supporting_event.get('event_id', 'Unknown')}"
-                        )
-
-                    report_lines.append("")
-
-                except (OSError, json.JSONDecodeError) as proof_error:
-                    report_lines.append(
-                        f"- Could not read {proof_file.name}: {proof_error}"
-                    )
-
-            if case_proof_count == 0:
-                report_lines.append("No saved proof records found for this case.\n")
-
-            report_lines.extend([
-                "## 5. Scope and Limitations",
-                "",
-                "- This report is generated from records currently stored in ProofTrail.",
-                "- A matching record supports a claim within the available dataset; "
-                "it does not independently establish that a real-world event occurred.",
-                "- SHA-256 integrity checks do not establish evidence authenticity "
-                "or legal admissibility.",
-                "- AI-generated summaries, if produced separately, require "
-                "independent examiner review.",
-                "",
-                "## 6. End of Report",
-                "",
-                "Generated by ProofTrail — AI-assisted digital forensics MVP.",
-            ])
-
-            report_text = "\n".join(report_lines)
-
-            st.session_state["case_report_text"] = report_text
-
-            st.success("Investigation report generated successfully.")
+            run_for_report = st.session_state.get("gated_run")
+            report_text = render_report()
 
             st.metric("Evidence items", len(evidence_rows))
             st.metric("Timeline events", len(case_events))
-            st.metric("Saved proof records", case_proof_count)
 
         except Exception as exc:
             st.error(f"Report generation failed: {exc}")
 
     # Show and download generated report
-    if st.session_state.get("case_report_text"):
+    if report_text:
         st.divider()
         st.subheader("Generated Report Preview")
 
-        st.markdown(st.session_state["case_report_text"])
+        st.markdown(report_text)
 
         st.download_button(
             "Download Investigation Report",
-            data=st.session_state["case_report_text"],
+            data=render_report,
             file_name=f"{case_id}_investigation_report.md",
             mime="text/markdown",
             key="download_case_report",
         )
-        pdf_data = create_pdf_report(
-            st.session_state["case_report_text"]
-        )
-
         st.download_button(
             "Download Investigation Report (PDF)",
-            data=pdf_data,
+            data=lambda: create_pdf_report(render_report()),
             file_name=f"{case_id}_investigation_report.pdf",
             mime="application/pdf",
             key="download_case_report_pdf",
@@ -982,7 +882,13 @@ with tab_graph:
             else:
                 with tempfile.TemporaryDirectory() as temp_dir:
                     graph_path = Path(temp_dir) / "relationship_graph.html"
-                    generate_graph_html(relationship_graph, graph_path)
+                    graph_run = st.session_state.get("gated_run", {})
+                    leads = graph_run.get("patterns", {}).get("leads", [])
+                    selected_lead = st.selectbox("Highlight investigation lead", [None, *range(len(leads))],
+                        key=f"graph-lead-{case_id}-{len(leads)}",
+                        format_func=lambda idx: "None" if idx is None else f"{idx + 1}. {leads[idx]['kind']}")
+                    highlighted = {ref["event_id"] for ref in leads[selected_lead]["references"]} if selected_lead is not None else ()
+                    generate_graph_html(relationship_graph, graph_path, highlighted)
                     graph_html = graph_path.read_text(encoding="utf-8")
                 st.markdown(
                     """

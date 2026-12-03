@@ -1,5 +1,6 @@
 
 from pathlib import Path
+from html import escape
 
 import networkx as nx
 from pyvis.network import Network
@@ -52,7 +53,7 @@ def build_relationship_graph(db_path, case_id):
     return graph
 
 
-def generate_graph_html(graph, output_path):
+def generate_graph_html(graph, output_path, highlighted=()):
     """Generate an interactive HTML relationship graph."""
 
     output_path = Path(output_path)
@@ -63,6 +64,7 @@ def generate_graph_html(graph, output_path):
         width="100%",
         directed=True,
         notebook=False,
+        cdn_resources="in_line",
         bgcolor="#FFFFFF",
         font_color="#222222",
     )
@@ -80,7 +82,7 @@ def generate_graph_html(graph, output_path):
         network.add_node(
             node,
             label=attributes.get("label", node),
-            title=f"Entity: {node}",
+            title=f"Entity: {escape(str(node))}",
             color="#97C2FC",
         )
 
@@ -99,13 +101,16 @@ def generate_graph_html(graph, output_path):
             source,
             target,
             label=source_type,
-            title=attributes.get("title", ""),
+            title=escape(attributes.get("title", "")),
             color=edge_colors.get(source_type, "#808080"),
             arrows="to",
-            width=3,
+            width=6 if attributes.get("event_id") in highlighted else 3,
         )
 
     # Generate HTML after adding all nodes and edges
-    network.write_html(str(output_path))
+    html = network.generate_html(notebook=False)
+    csp = ("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
+           "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:\">")
+    output_path.write_text(html.replace("<head>", "<head>" + csp, 1), encoding="utf-8")
 
     return output_path
