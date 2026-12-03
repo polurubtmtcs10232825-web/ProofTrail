@@ -1,6 +1,6 @@
 # ProofTrail development roadmap
 
-**Milestone 1 complete.** Phases 1C, 1D and 1E delivered unified signed registration, provenance-bound ingestion and recoverable retries together. See [final verification](PHASE_1_FINAL_VERIFICATION.md). Phase 2 delivered roadmap rows 2 and 3. See [verification and replay](VERIFICATION_AND_REPLAY.md) and [Phase 2 verification](PHASE_2_VERIFICATION.md). Phase 3 implemented verifier-gated AI and reporting in row 4, with deterministic investigative leads. See [Phase 3 verification](PHASE_3_VERIFICATION.md). Controlled research evaluation remains next.
+**Milestone 1 complete.** Phases 1C, 1D and 1E delivered unified signed registration, provenance-bound ingestion and recoverable retries together. See [final verification](PHASE_1_FINAL_VERIFICATION.md). Phase 2 delivered roadmap rows 2 and 3. See [verification and replay](VERIFICATION_AND_REPLAY.md) and [Phase 2 verification](PHASE_2_VERIFICATION.md). Phase 3 implemented verifier-gated AI and reporting in row 4, with deterministic investigative leads. See [Phase 3 verification](PHASE_3_VERIFICATION.md). Phase 4 adds the controlled synthetic benchmark and records live results and remaining adjudication in [Experimental results](EXPERIMENTAL_RESULTS.md). The proposed follow-on is teacher-generated forensic training data and QLoRA specialisation.
 
 **Phase 1A complete.** All eight original tests passed twice in a fresh dependency environment. See [Phase 1A verification](PHASE_1A_VERIFICATION.md). Phase 1B begins with canonical case identity and safe evidence storage.
 
