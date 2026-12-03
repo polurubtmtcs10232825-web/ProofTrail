@@ -28,3 +28,4 @@ common (2).py
 
 # Generated case-specific proof records
 reports/*.json
+*.ptbundle

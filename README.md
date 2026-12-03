@@ -33,8 +33,10 @@ The proof demonstration writes JSON. For generated AI summaries, separately inst
 
 ## Evidence and signing
 
-For signed upload registration, configure a private password of at least 12 characters under `prooftrail_key_password` in the ignored `.streamlit/secrets.toml`. The application creates or opens its encrypted Ed25519 key in `vault/keys/`. Preserve the key and secret securely. Upload registration and timeline ingestion follow separate custody paths.
+For signed upload registration, configure a private password of at least 12 characters under `prooftrail_key_password` in the ignored `.streamlit/secrets.toml`. The application creates or opens its encrypted Ed25519 key in `vault/keys/`. Preserve the key and secret securely. Both upload paths use the same signed registration service. In the timeline, choose an existing registered acquisition to verify and ingest its preserved bytes. Supply the source timezone for timestamps without offsets. Keep the operation UUID when retrying an interrupted upload.
 
-Use fictional evidence during development. Keep case databases, vault payloads, private chat exports, keys, secrets, and generated reports outside version control. Git ignore rules do not provide access control. SHA-256 checks detect changes relative to intake. Original authenticity, case isolation, and independent evidence-bound replay remain research limitations.
+Use fictional evidence during development. Keep case databases, vault payloads, private chat exports, keys, secrets, and generated reports outside version control. Git ignore rules do not provide access control. SHA-256 checks detect changes relative to intake. Original authenticity and independent evidence-bound replay remain research limitations. Case scoping assumes trusted local workspace access.
 
 See [case identity and storage](docs/CASE_IDENTITY_AND_STORAGE.md) for registry, vault and historical-data access.
+
+For a worked fictional transfer and ten viva questions, read the [learning guide](docs/LEARNING_GUIDE.md). The [registration protocol](docs/EVIDENCE_REGISTRATION_AND_PROVENANCE.md) describes recovery states and the [final verification report](docs/PHASE_1_FINAL_VERIFICATION.md) records the tested boundaries.

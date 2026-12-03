@@ -1,5 +1,7 @@
 # ProofTrail development roadmap
 
+**Milestone 1 complete.** Phases 1C, 1D and 1E delivered unified signed registration, provenance-bound ingestion and recoverable retries together. See [final verification](PHASE_1_FINAL_VERIFICATION.md). Phase 2 delivered roadmap rows 2 and 3. See [verification and replay](VERIFICATION_AND_REPLAY.md) and [Phase 2 verification](PHASE_2_VERIFICATION.md). Row 4 remains the next implementation milestone.
+
 **Phase 1A complete.** All eight original tests passed twice in a fresh dependency environment. See [Phase 1A verification](PHASE_1A_VERIFICATION.md). Phase 1B begins with canonical case identity and safe evidence storage.
 
 **Original milestone plan:** establish a reproducible, case-scoped path from registered CSV bytes to traceable events. Verification and replay both rely on trustworthy event identity and provenance. Use synthetic fixtures and preserve existing data and working modules. The pre-Phase 1A baseline was seven passing tests and one missing-fixture failure after supplying the undeclared ledger dependency in isolation.
@@ -35,4 +37,4 @@ Freeze a synthetic multi-source corpus with adjudicated claims and expected evid
 Measure unsupported findings as a fraction of asserted findings, and report verified coverage and abstention alongside that rate. Track false refutations, ambiguity and conflict outcomes, citation correctness, retrieval recall, and replay success. Replay clean and deliberately altered bundles in a fresh offline environment and report whether each discrepancy was detected. Document labeling rules, rationales, run inputs, dependency versions, and repeated-run variance so an independent reviewer can reproduce the comparison.
 
 
-**Phase 1B complete.** Canonical case identity and opaque evidence storage are implemented. See [verification](PHASE_1B_VERIFICATION.md). Next is Phase 1C, unified evidence registration and signed custody.
+**Phase 1B complete.** Canonical case identity and opaque evidence storage are implemented. See [verification](PHASE_1B_VERIFICATION.md). This checkpoint preceded the integrated Phase 1C–1E implementation.

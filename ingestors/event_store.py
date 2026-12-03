@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import json
 from case_registry import require_case
 from pathlib import Path
 from typing import Iterable
@@ -32,11 +33,17 @@ def init_event_db(db_path: Path) -> None:
         conn.executescript(EVENT_SCHEMA)
         conn.commit()
 
-def save_events(db_path: Path, events: Iterable[dict]) -> int:
+def save_events(db_path: Path, events: Iterable[dict], *, acquisition=None) -> int:
     init_event_db(db_path)
     events = list(events)
     for identity in {event["case_id"] for event in events}:
         require_case(db_path, identity)
+    for event in events:
+        if event.get("source_evidence_id") or "provenance" in event:
+            if (not acquisition or event["case_id"] != acquisition["case_id"]
+                    or event["source_evidence_id"] != acquisition["evidence_id"]
+                    or event.get("provenance", {}).get("sha256") != acquisition["sha256"]):
+                raise ValueError("Event conflicts with verified acquisition")
     rows = [
         (
             e["event_id"], e["case_id"], e["source_type"],
@@ -50,21 +57,22 @@ def save_events(db_path: Path, events: Iterable[dict]) -> int:
     ]
     with sqlite3.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        owners = {}
-        for event_id, identity, *_ in rows:
-            if owners.setdefault(event_id, identity) != identity or conn.execute(
-                "SELECT 1 FROM events WHERE event_id=? AND case_id<>?", (event_id, identity)
-            ).fetchone():
-                raise ValueError("Event ID already belongs to another case")
-        conn.executemany(
-            """INSERT OR REPLACE INTO events (
-                event_id, case_id, source_type, source_evidence_id,
-                source_filename, source_row, event_time_utc,
-                original_timestamp, event_type, actor, target,
-                amount, message, details_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            rows,
-        )
+        conn.execute("""CREATE TABLE IF NOT EXISTS event_provenance
+                     (event_id TEXT PRIMARY KEY, metadata TEXT NOT NULL)""")
+        for event, row in zip(events, rows):
+            existing = conn.execute("SELECT * FROM events WHERE event_id=?", (row[0],)).fetchone()
+            metadata = json.dumps(event["provenance"], sort_keys=True) if "provenance" in event else None
+            if existing:
+                if existing[1] != row[1]:
+                    raise ValueError("Event ID already belongs to another case")
+                prior = conn.execute("SELECT metadata FROM event_provenance WHERE event_id=?",
+                                     (row[0],)).fetchone()
+                if existing != row or (prior[0] if prior else None) != metadata:
+                    raise ValueError("Conflicting event with existing identity")
+                continue
+            conn.execute("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
+            if metadata:
+                conn.execute("INSERT INTO event_provenance VALUES (?, ?)", (row[0], metadata))
         conn.commit()
     return len(rows)
 
@@ -72,10 +80,18 @@ def get_events(db_path: Path, case_id: str) -> list[dict]:
     require_case(db_path, case_id)
     init_event_db(db_path)
     with sqlite3.connect(db_path) as conn:
+        conn.execute("BEGIN")
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             """SELECT * FROM events WHERE case_id = ?
                ORDER BY event_time_utc, event_id""",
             (case_id,),
         ).fetchall()
-    return [dict(row) for row in rows]
+        events = [dict(row) for row in rows]
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='event_provenance'").fetchone():
+            metadata = dict(conn.execute("""SELECT p.event_id, p.metadata FROM event_provenance p
+                JOIN events e USING(event_id) WHERE e.case_id=?""", (case_id,)))
+            for event in events:
+                if event["event_id"] in metadata:
+                    event["provenance"] = json.loads(metadata[event["event_id"]])
+    return events

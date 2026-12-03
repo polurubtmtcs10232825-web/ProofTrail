@@ -5,6 +5,8 @@ import hashlib
 import json
 import uuid
 
+from reports.bound_proof import export_bundle, freeze, replay_bundle
+
 from ingestors.event_store import get_events
 from verify.claim_verifier import (
     verify_transfer,
@@ -169,6 +171,7 @@ def replay_proof(db_path, proof_path, case_id):
     )
 
     return {
+        "assurance": "LEGACY_LOCAL_SNAPSHOT",
         "proof_id": proof["proof_id"],
         "proof_integrity": proof_integrity,
         "event_data_unchanged": event_data_unchanged,

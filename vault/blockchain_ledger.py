@@ -97,6 +97,7 @@ def create_block(
     records: list[dict],
     actor: str,
     private_key: Ed25519PrivateKey,
+    *, registration_retry=False,
 ) -> dict:
     if not records:
         raise ValueError("A block must contain at least one record.")
@@ -114,6 +115,16 @@ def create_block(
 
     with sqlite3.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
+
+        if registration_retry:
+            if len(records) != 1 or records[0].get("action") != "EVIDENCE_REGISTERED":
+                raise ValueError("Expected one registration")
+            conn.row_factory = sqlite3.Row
+            existing = conn.execute("""SELECT b.* FROM blocks b JOIN block_records r
+                USING(block_number) WHERE r.record_json=?""",
+                (canonical_json(records[0]).decode("utf-8"),)).fetchone()
+            if existing:
+                return dict(existing)
 
         previous = conn.execute("""
             SELECT block_number, block_hash
