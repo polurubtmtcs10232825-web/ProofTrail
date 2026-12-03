@@ -1,3 +1,4 @@
+import sys
 
 from pathlib import Path
 from verify.claim_verifier import (
@@ -7,7 +8,7 @@ from verify.claim_verifier import (
 )
 
 DB = Path("events.sqlite3")
-CASE = "CASE-001"
+CASE = sys.argv[1]
 
 print("\n--- TRANSFER TEST ---")
 

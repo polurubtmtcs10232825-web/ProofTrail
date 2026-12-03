@@ -34,3 +34,5 @@ Freeze a synthetic multi-source corpus with adjudicated claims and expected evid
 
 Measure unsupported findings as a fraction of asserted findings, and report verified coverage and abstention alongside that rate. Track false refutations, ambiguity and conflict outcomes, citation correctness, retrieval recall, and replay success. Replay clean and deliberately altered bundles in a fresh offline environment and report whether each discrepancy was detected. Document labeling rules, rationales, run inputs, dependency versions, and repeated-run variance so an independent reviewer can reproduce the comparison.
 
+
+**Phase 1B complete.** Canonical case identity and opaque evidence storage are implemented. See [verification](PHASE_1B_VERIFICATION.md). Next is Phase 1C, unified evidence registration and signed custody.

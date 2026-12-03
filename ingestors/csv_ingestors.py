@@ -15,7 +15,7 @@ def ingest_cdr(path: Path, case_id: str) -> list[dict]:
     for row_no, row in enumerate(_read_csv(path), start=2):
         original = row["timestamp"]
         events.append({
-            "event_id": make_event_id(path.name, row_no, "CALL"),
+            "event_id": make_event_id(f"{case_id}|{path.name}", row_no, "CALL"),
             "case_id": case_id, "source_type": "CDR",
             "source_filename": path.name, "source_row": row_no,
             "event_time_utc": parse_timestamp(original),
@@ -31,7 +31,7 @@ def ingest_upi(path: Path, case_id: str) -> list[dict]:
     for row_no, row in enumerate(_read_csv(path), start=2):
         original = row["timestamp"]
         events.append({
-            "event_id": make_event_id(path.name, row_no, "TRANSFER"),
+            "event_id": make_event_id(f"{case_id}|{path.name}", row_no, "TRANSFER"),
             "case_id": case_id, "source_type": "UPI",
             "source_filename": path.name, "source_row": row_no,
             "event_time_utc": parse_timestamp(original),
@@ -47,7 +47,7 @@ def ingest_chat(path: Path, case_id: str) -> list[dict]:
     for row_no, row in enumerate(_read_csv(path), start=2):
         original = row["timestamp"]
         events.append({
-            "event_id": make_event_id(path.name, row_no, "MESSAGE"),
+            "event_id": make_event_id(f"{case_id}|{path.name}", row_no, "MESSAGE"),
             "case_id": case_id, "source_type": "CHAT",
             "source_filename": path.name, "source_row": row_no,
             "event_time_utc": parse_timestamp(original),
@@ -63,7 +63,7 @@ def ingest_syslog(path: Path, case_id: str) -> list[dict]:
     for row_no, row in enumerate(_read_csv(path), start=2):
         original = row["timestamp"]
         events.append({
-            "event_id": make_event_id(path.name, row_no, "SYSTEM"),
+            "event_id": make_event_id(f"{case_id}|{path.name}", row_no, "SYSTEM"),
             "case_id": case_id, "source_type": "SYSLOG",
             "source_filename": path.name, "source_row": row_no,
             "event_time_utc": parse_timestamp(original),

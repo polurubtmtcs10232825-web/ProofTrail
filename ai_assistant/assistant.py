@@ -1,5 +1,6 @@
 
 import sqlite3
+from case_registry import require_case
 import re
 import math
 import json
@@ -18,8 +19,9 @@ def tokenize(text):
     )
 
 
-def retrieve_events(question, case_id="CASE-001", limit=10):
+def retrieve_events(question, case_id, limit=10):
 
+    require_case(DATABASE, case_id)
     conn = sqlite3.connect(str(DATABASE))
     conn.row_factory = sqlite3.Row
 
@@ -206,7 +208,7 @@ Include the supporting event IDs from the supplied records.
         }
 
 
-def investigate(question, case_id="CASE-001", limit=10):
+def investigate(question, case_id, limit=10):
 
     events = retrieve_events(question, case_id, limit)
 

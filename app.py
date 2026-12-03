@@ -1,3 +1,4 @@
+from case_registry import create_case, list_cases
 from io import BytesIO
 
 from reportlab.lib import colors
@@ -213,7 +214,19 @@ st.caption("AI-assisted digital forensics — evidence intake and timeline MVP")
 
 with st.sidebar:
     st.header("Case")
-    case_id = st.text_input("Case ID", value="CASE-001").strip()
+    name = st.text_input("New case name")
+    if st.button("Create case", disabled=not name.strip()):
+        st.session_state["selected_case"] = create_case(DB_PATH, name)
+    cases = list_cases(DB_PATH)
+    if not cases:
+        st.info("Create a case to begin.")
+        st.stop()
+    case_id = st.selectbox("Case", list(cases), key="selected_case",
+                           format_func=lambda key: f"{cases[key]} ({key})")
+    if st.session_state.get("active_case") != case_id:
+        st.session_state.pop("proof_path", None)
+        st.session_state.pop("case_report_text", None)
+        st.session_state["active_case"] = case_id
     st.caption("Use fictional evidence while developing.")
 tab_upload, tab_evidence, tab_verify, tab_timeline, tab_claims, tab_ai, tab_proof, tab_report, tab_graph = st.tabs(
     [
@@ -325,7 +338,7 @@ with tab_evidence:
 
     rows = list_evidence(
         DB_PATH,
-        case_id if case_id else None,
+        case_id,
     )
 
     if not rows:
@@ -359,7 +372,7 @@ with tab_verify:
 
     rows = list_evidence(
         DB_PATH,
-        case_id if case_id else None,
+        case_id,
     )
 
     if not rows:
@@ -379,7 +392,7 @@ with tab_verify:
         if st.button("Verify SHA-256"):
             result = verify_evidence(
                 DB_PATH,
-                options[selected_label],
+                options[selected_label], case_id, VAULT_DIR,
             )
 
             if result["status"] == "UNCHANGED":
@@ -451,7 +464,7 @@ with tab_timeline:
     ):
         try:
             with tempfile.TemporaryDirectory() as temp_dir:
-                temp_path = Path(temp_dir) / timeline_file.name
+                temp_path = Path(temp_dir) / "input.csv"
                 temp_path.write_bytes(timeline_file.getvalue())
 
                 ingest_function = INGEST_FUNCTIONS[source_type]
@@ -478,6 +491,7 @@ with tab_timeline:
 
                     # Link each event to its original evidence record.
                     for event in events:
+                        event["source_filename"] = timeline_file.name
                         event["source_evidence_id"] = evidence_id
 
                         unique_value = (
@@ -1008,7 +1022,7 @@ with tab_proof:
             try:
                 replay_result = replay_proof(
                     EVENT_DB_PATH,
-                    saved_proof_path,
+                    saved_proof_path, case_id,
                 )
 
                 st.markdown("### Replay verification results")

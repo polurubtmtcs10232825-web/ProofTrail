@@ -21,12 +21,12 @@ For runtime alone, use the same install command with `requirements.txt`. The loc
 
 ## Manual workflows
 
-Default pytest discovery targets the automated suite in `tests/`. The root demonstration scripts execute immediately and use repository-local case state. In a separate disposable checkout containing only synthetic inputs, initialize the application and ingest the fictional sample data first. Run the demonstrations individually as needed.
+Default pytest discovery targets the automated suite in `tests/`. The root demonstration scripts execute immediately and use repository-local case state. In a separate disposable checkout containing only synthetic inputs, initialize the application and ingest the fictional sample data first. Set $caseId to the selected case UUID shown in the sidebar. Run the demonstrations individually as needed.
 
 ```powershell
-python test_claim_verifier_manual.py
-python test_proof_engine_manual.py
-python test_ai_assistant_manual.py
+python test_claim_verifier_manual.py $caseId
+python test_proof_engine_manual.py $caseId
+python test_ai_assistant_manual.py $caseId
 ```
 
 The proof demonstration writes JSON. For generated AI summaries, separately install and start Ollama and provision the configured model (default gemma3:4b). The default generation endpoint is localhost:11434. The automated suite requires neither Ollama nor a model.
@@ -36,3 +36,5 @@ The proof demonstration writes JSON. For generated AI summaries, separately inst
 For signed upload registration, configure a private password of at least 12 characters under `prooftrail_key_password` in the ignored `.streamlit/secrets.toml`. The application creates or opens its encrypted Ed25519 key in `vault/keys/`. Preserve the key and secret securely. Upload registration and timeline ingestion follow separate custody paths.
 
 Use fictional evidence during development. Keep case databases, vault payloads, private chat exports, keys, secrets, and generated reports outside version control. Git ignore rules do not provide access control. SHA-256 checks detect changes relative to intake. Original authenticity, case isolation, and independent evidence-bound replay remain research limitations.
+
+See [case identity and storage](docs/CASE_IDENTITY_AND_STORAGE.md) for registry, vault and historical-data access.

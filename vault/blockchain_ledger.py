@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from case_registry import require_case
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
@@ -102,6 +103,10 @@ def create_block(
 
     if not actor.strip():
         raise ValueError("Block creator is required.")
+
+    for record in records:
+        if "case_id" in record or record.get("action") == "EVIDENCE_REGISTERED":
+            require_case(db_path, record.get("case_id"))
 
     normalized_records = [json.loads(canonical_json(record)) for record in records]
 
