@@ -1,9 +1,10 @@
+import sys
 
 from ai_assistant.assistant import investigate
 
 result = investigate(
     "Find UPI transfers involving 20000",
-    case_id="CASE-001"
+    case_id=sys.argv[1]
 )
 
 print("\nAI ASSISTANT TEST")

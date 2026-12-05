@@ -1,0 +1,6 @@
+{"timestamp": "2026-06-04T12:02:00Z", "event_type": "MANIFEST_OPEN", "user": "clerk-4", "ip": "192.0.2.17", "message": "demo-disputed-receipt-01: manifest viewed"}
+{"timestamp": "2026-06-04T07:07:01Z", "event_type": "SERVICE_TIMER", "user": "routine-1", "ip": "192.0.2.31", "message": "Scheduled housekeeping cycle 1"}
+{"timestamp": "2026-06-04T02:14:02Z", "event_type": "SERVICE_TIMER", "user": "routine-2", "ip": "192.0.2.32", "message": "Scheduled housekeeping cycle 2"}
+{"timestamp": "2026-06-04T03:21:03Z", "event_type": "SERVICE_TIMER", "user": "routine-3", "ip": "192.0.2.33", "message": "Scheduled housekeeping cycle 3"}
+{"timestamp": "2026-06-04T04:28:04Z", "event_type": "SERVICE_TIMER", "user": "routine-4", "ip": "192.0.2.34", "message": "Scheduled housekeeping cycle 4"}
+{"timestamp": "2026-06-04T05:35:05Z", "event_type": "SERVICE_TIMER", "user": "routine-5", "ip": "192.0.2.35", "message": "Scheduled housekeeping cycle 5"}

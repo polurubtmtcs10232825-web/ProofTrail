@@ -1,0 +1,11 @@
+timestamp,sender,receiver,amount,status,transaction_id,note
+2026-06-04T12:00:20Z,clerk-4,parts-desk-4,44.50,SUCCESS,demo-disputed-receipt-01,Synthetic depot release
+2026-06-04T12:00:20Z,clerk-4,parts-desk-4,44.50,FAILED,demo-disputed-receipt-01,Synthetic depot release
+2026-06-04T12:00:20Z,clerk-4,parts-desk-4,44.50,SUCCESS,demo-disputed-receipt-01,Synthetic depot release
+2026-06-04T03:21:03Z,routine-3,support-3,23.15,SUCCESS,disputed-receipt-background-upi-3,Routine supplies
+2026-06-04T04:28:04Z,routine-4,support-4,24.20,SUCCESS,disputed-receipt-background-upi-4,Routine supplies
+2026-06-04T05:35:05Z,routine-5,support-5,25.25,FAILED,disputed-receipt-background-upi-5,Routine supplies
+2026-06-04T06:42:06Z,routine-6,support-6,26.30,SUCCESS,disputed-receipt-background-upi-6,Routine supplies
+2026-06-04T07:49:07Z,routine-7,support-7,27.35,SUCCESS,disputed-receipt-background-upi-7,Routine supplies
+2026-06-04T02:56:08Z,routine-8,support-8,28.40,SUCCESS,disputed-receipt-background-upi-8,Routine supplies
+2026-06-04T03:03:09Z,routine-9,support-9,29.45,SUCCESS,disputed-receipt-background-upi-9,Routine supplies

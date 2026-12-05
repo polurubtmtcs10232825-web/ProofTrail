@@ -1,0 +1,12 @@
+<86>1 2026-06-02T12:00:00Z inventory-depot sshd 100 LOG - demo-systems-inspection-01: console login accepted for clerk-2
+<86>1 2026-06-02T05:07:01Z service-lab-1 sshd 101 LOG - Routine scheduled service check
+<86>1 2026-06-02T06:14:02Z service-lab-2 sshd 102 LOG - Routine scheduled service check
+<86>1 2026-06-02T07:21:03Z service-lab-3 sshd 103 LOG - Routine scheduled service check
+<86>1 2026-06-02T02:28:04Z service-lab-4 sshd 104 LOG - Routine scheduled service check
+<86>1 2026-06-02T03:35:05Z service-lab-5 sshd 105 LOG - Routine scheduled service check
+<86>1 2026-06-02T04:42:06Z service-lab-6 sshd 106 LOG - Routine scheduled service check
+<86>1 2026-06-02T05:49:07Z service-lab-7 sshd 107 LOG - Routine scheduled service check
+<86>1 2026-06-02T06:56:08Z service-lab-8 sshd 108 LOG - Routine scheduled service check
+<86>1 2026-06-02T07:03:09Z service-lab-0 sshd 109 LOG - Routine scheduled service check
+<86>1 2026-06-02T02:10:10Z service-lab-1 sshd 110 LOG - Routine scheduled service check
+<86>1 2026-06-02T03:17:11Z service-lab-2 sshd 111 LOG - Routine scheduled service check

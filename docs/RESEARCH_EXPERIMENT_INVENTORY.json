@@ -1,0 +1,446 @@
+{
+  "schema": "prooftrail.research-inventory.v1",
+  "scope": "Completed engineering and development measurements through audit closure; no independent final validation.",
+  "experiments": [
+    {
+      "id": "phase4-structured",
+      "status": "completed_historical",
+      "configuration": "Matched ungated and gated structured control, 27 exact positive opportunities",
+      "counts": {
+        "ungated_exact_hits": 5,
+        "gated_exact_hits": 5,
+        "expected_positives": 27,
+        "gated_proofs_replayed": 11
+      },
+      "metrics": {
+        "ungated_task_precision": 0.333,
+        "gated_task_precision": 0.455
+      },
+      "entrypoints": [
+        "benchmark/evaluate.py",
+        "benchmark/score.py"
+      ],
+      "reproduction": "docs/RESEARCH_BENCHMARK.md",
+      "source": "docs/EXPERIMENTAL_RESULTS.md"
+    },
+    {
+      "id": "phase5-qlora",
+      "status": "completed_development",
+      "configuration": "Pinned Gemma 3 4B, authored and teacher-assisted 54-step QLoRA; same 66-question confirmation protocol",
+      "denominator": 66,
+      "expected_proposals": 32,
+      "measurements": {
+        "plain_v1": {
+          "base": {
+            "valid": 0,
+            "hits": 0,
+            "submitted": 0
+          },
+          "authored": {
+            "valid": 58,
+            "hits": 9,
+            "submitted": 20
+          },
+          "teacher": {
+            "valid": 54,
+            "hits": 11,
+            "submitted": 27
+          }
+        },
+        "finite_json_v1": {
+          "base": {
+            "valid": 66,
+            "hits": 0,
+            "submitted": 5
+          },
+          "authored": {
+            "valid": 66,
+            "hits": 10,
+            "submitted": 28
+          },
+          "teacher": {
+            "valid": 66,
+            "hits": 12,
+            "submitted": 39
+          }
+        }
+      },
+      "negative_result": "Formatting validity did not establish broad factual selection. Neither adapter was promoted.",
+      "entrypoints": [
+        "training/qlora.py",
+        "training/evaluate_expanded.py",
+        "benchmark/phase5/closeout.py"
+      ],
+      "reproduction": "docs/PHASE_5_VERIFICATION.md#final-closeout"
+    },
+    {
+      "id": "phase5-deepseek",
+      "status": "completed_historical",
+      "configuration": "Historical text teacher, schema and reference filtering; not a new call",
+      "counts": {
+        "accepted": 268,
+        "completed": 530,
+        "input_tokens": 217495,
+        "output_tokens": 10990
+      },
+      "entrypoints": [
+        "benchmark/phase5/teacher.py",
+        "benchmark/phase5/teacher_scale.py"
+      ],
+      "reproduction": "docs/TEACHER_DISTILLATION.md"
+    },
+    {
+      "id": "phase6-retrieval",
+      "status": "completed_development",
+      "configuration": "Noisy development ranking, 10 cases with 281 records each; CPU multilingual E5 for semantic/fusion",
+      "counts": {
+        "queries": 120,
+        "positive_queries": 110
+      },
+      "recall_at_4": {
+        "keyword": 0.9909,
+        "hybrid": 1.0,
+        "semantic": 0.78636,
+        "fusion": 1.0
+      },
+      "milliseconds": {
+        "keyword": 0.93,
+        "hybrid": 1.59,
+        "semantic": 8.63,
+        "fusion": 10.2
+      },
+      "sampled_rss_bytes": 969256960,
+      "negative_result": "Fusion did not improve hybrid recall and took longer.",
+      "entrypoints": [
+        "benchmark/semantic_comparison.py",
+        "ai_assistant/semantic_index.py"
+      ],
+      "reproduction": "python -m benchmark.semantic_comparison",
+      "source": "docs/PHASE_6_VERIFICATION.md"
+    },
+    {
+      "id": "classroom",
+      "status": "completed_synthetic",
+      "configuration": "Fictional CSV cases, clean and injected variants and short demo",
+      "counts": {
+        "case_instances": 8,
+        "source_files": 32,
+        "events": 532,
+        "verdicts_matched": 58,
+        "locator_sets_matched": 58,
+        "replays": 58
+      },
+      "entrypoints": [
+        "benchmark/demo_corpus.py",
+        "benchmark/demo_validate.py"
+      ],
+      "reproduction": "python -m benchmark.demo_validate"
+    },
+    {
+      "id": "preliminary-author-reviewed",
+      "status": "completed_author_reviewed_without_independent_validation",
+      "configuration": "Two fictional cases, nine confirmed scoped questions; combined reused captured AI outputs",
+      "counts": {
+        "questions": 9,
+        "explicit_questions": 6,
+        "signed_outputs": 9,
+        "replays": 12
+      },
+      "by_mode": [
+        {
+          "evaluation": "Preliminary author-reviewed evaluation without independent validation",
+          "mode": "AI",
+          "questions": 9,
+          "tp": 2,
+          "fp": 0,
+          "fn": 3,
+          "precision": 1.0,
+          "recall": 0.4,
+          "f1": 0.5714285714285714,
+          "exact_set_accuracy": 0.7777777777777778,
+          "verified_finding_coverage": 0.4,
+          "citation_accuracy": 1.0,
+          "ai_citations": 3,
+          "explicit_accuracy": 0.5,
+          "explicit_checks": 6,
+          "model_errors": 0,
+          "correct_abstention": 5,
+          "incorrect_abstention": 2,
+          "replayed": 2,
+          "rejected": 7,
+          "out_of_scope": 5,
+          "unsupported_submissions": 0,
+          "elapsed_seconds": 79.50078419999045
+        },
+        {
+          "evaluation": "Preliminary author-reviewed evaluation without independent validation",
+          "mode": "DETERMINISTIC",
+          "questions": 9,
+          "tp": 4,
+          "fp": 1,
+          "fn": 1,
+          "precision": 0.8,
+          "recall": 0.8,
+          "f1": 0.8,
+          "exact_set_accuracy": 0.8888888888888888,
+          "verified_finding_coverage": 0.8,
+          "citation_accuracy": null,
+          "ai_citations": 0,
+          "explicit_accuracy": 1.0,
+          "explicit_checks": 6,
+          "model_errors": 0,
+          "correct_abstention": 5,
+          "incorrect_abstention": 0,
+          "replayed": 5,
+          "rejected": 0,
+          "out_of_scope": 0,
+          "unsupported_submissions": 1,
+          "elapsed_seconds": 0.21942059996945318
+        },
+        {
+          "evaluation": "Preliminary author-reviewed evaluation without independent validation",
+          "mode": "COMBINED",
+          "questions": 9,
+          "tp": 4,
+          "fp": 1,
+          "fn": 1,
+          "precision": 0.8,
+          "recall": 0.8,
+          "f1": 0.8,
+          "exact_set_accuracy": 0.8888888888888888,
+          "verified_finding_coverage": 0.8,
+          "citation_accuracy": 1.0,
+          "ai_citations": 3,
+          "explicit_accuracy": 1.0,
+          "explicit_checks": 6,
+          "model_errors": 0,
+          "correct_abstention": 5,
+          "incorrect_abstention": 0,
+          "replayed": 5,
+          "rejected": 7,
+          "out_of_scope": 5,
+          "unsupported_submissions": 1,
+          "elapsed_seconds": 0.21018590001040138
+        }
+      ],
+      "entrypoints": [
+        "benchmark/author_review.py"
+      ],
+      "reproduction": "docs/AUTHOR_REVIEW_EVALUATION.md",
+      "source": "docs/EXPERIMENTAL_RESULTS.md#preliminary-author-reviewed-evaluation"
+    },
+    {
+      "id": "phase6c1-planners",
+      "status": "completed_development",
+      "configuration": "Two exact-scope matched questions on one disposable synthetic case; local Gemma",
+      "counts": {
+        "questions": 2,
+        "correct_replay_direct": 2,
+        "correct_replay_deterministic": 2,
+        "correct_replay_iterative": 0,
+        "correct_replay_plan_execute": 0
+      },
+      "runs": [
+        {
+          "question": 0,
+          "mode": "direct",
+          "matched": true,
+          "replay": "VERIFIED",
+          "seconds": 13.537
+        },
+        {
+          "question": 0,
+          "mode": "iterative",
+          "matched": false,
+          "replay": null,
+          "seconds": 4.62
+        },
+        {
+          "question": 0,
+          "mode": "plan_then_execute",
+          "matched": false,
+          "replay": null,
+          "seconds": 0.617
+        },
+        {
+          "question": 0,
+          "mode": "deterministic",
+          "matched": true,
+          "replay": "VERIFIED",
+          "seconds": 0.188
+        },
+        {
+          "question": 1,
+          "mode": "direct",
+          "matched": true,
+          "replay": "VERIFIED",
+          "seconds": 12.404
+        },
+        {
+          "question": 1,
+          "mode": "iterative",
+          "matched": false,
+          "replay": null,
+          "seconds": 4.672
+        },
+        {
+          "question": 1,
+          "mode": "plan_then_execute",
+          "matched": false,
+          "replay": null,
+          "seconds": 0.608
+        },
+        {
+          "question": 1,
+          "mode": "deterministic",
+          "matched": true,
+          "replay": "VERIFIED",
+          "seconds": 0.189
+        }
+      ],
+      "negative_result": "Neither planner submitted a correct match.",
+      "entrypoints": [
+        "benchmark/graph6c1.py",
+        "ai_assistant/graph_planner.py"
+      ],
+      "reproduction": "python -m benchmark.graph6c1"
+    },
+    {
+      "id": "otrf",
+      "status": "completed_external_compatibility",
+      "configuration": "Pinned public JSONL member, explicit TimeCreated; no attack labels",
+      "counts": {
+        "records": 120,
+        "accepted": 120,
+        "expected_chronology_questions": 3,
+        "replays_matching": 3
+      },
+      "outcomes": [
+        "VERIFIED",
+        "REFUTED",
+        "INSUFFICIENT"
+      ],
+      "entrypoints": [
+        "benchmark/graph_external.py",
+        "ingestors/native.py"
+      ],
+      "reproduction": "python -m benchmark.graph_external",
+      "source": "docs/EXTERNAL_DATASETS.md"
+    },
+    {
+      "id": "graphbench-deterministic",
+      "status": "completed_development",
+      "configuration": "Version 1, historical engineering labels, deterministic scope with source-native replay",
+      "counts": {
+        "cases": 16,
+        "questions": 80,
+        "verdict_correct": 80,
+        "answer_exact": 80,
+        "support_exact": 79,
+        "contradiction_exact": 79,
+        "anchor_exact": 79,
+        "dependencies_exact": 80,
+        "replays": 92
+      },
+      "entrypoints": [
+        "benchmark/graphbench.py",
+        "benchmark/graphbench_dev.py"
+      ],
+      "reproduction": "python -m benchmark.graphbench_dev benchmark_runs/graphbench-rerun.json",
+      "data": "measurements/graphbench-v1.json"
+    },
+    {
+      "id": "graphbench-security",
+      "status": "completed_engineering",
+      "configuration": "Disposable unsigned, re-signed and alternate-trust mutation controls",
+      "counts": {
+        "controls": 23,
+        "expected_refusals_observed": 21,
+        "expected_acceptances_observed": 2
+      },
+      "entrypoints": [
+        "benchmark/graphbench_security.py",
+        "reports/compositional.py"
+      ],
+      "reproduction": "python -m benchmark.graphbench_security benchmark_runs/graphbench-security-rerun.json",
+      "data": "measurements/security-final.json"
+    },
+    {
+      "id": "graphbench-scale",
+      "status": "completed_engineering",
+      "configuration": "Windows fresh worker, three repetitions per cell, 25\u20132001 events and one eight-source variant",
+      "counts": {
+        "trials": 24,
+        "cells": 8,
+        "repetitions": 3,
+        "refused_2001_records": 3
+      },
+      "metrics": {
+        "events": 2000,
+        "median_total_seconds": 1.9963,
+        "worker_max_peak_working_set_bytes": 63426560,
+        "max_traced_python_bytes": 13223506,
+        "median_proof_bytes": 169111
+      },
+      "entrypoints": [
+        "benchmark/graphbench_scale.py",
+        "ingestors/budgets.py"
+      ],
+      "reproduction": "python -m benchmark.graphbench_scale --output benchmark_runs/graphbench-scale-rerun.json",
+      "data": [
+        "measurements/scaling.json",
+        "measurements/scaling-chart.csv"
+      ]
+    },
+    {
+      "id": "external-review-regression",
+      "status": "reported_by_external_reviewer",
+      "configuration": "Phase 6C.1 source archive, targeted graph/native/custody tests",
+      "counts": {
+        "reported_total": 28,
+        "reported_passing": 28
+      },
+      "source": "User-supplied external review summary",
+      "entrypoints": [
+        "tests/"
+      ]
+    },
+    {
+      "id": "audit-closure-executor",
+      "status": "completed_engineering_stubbed",
+      "configuration": "Disposable fixture, signed stages, identical C/D/F raw response and no live model",
+      "counts": {
+        "focused_tests": 5,
+        "structured_calls_per_matched_question": 1,
+        "free_text_blind_rows": 2
+      },
+      "entrypoints": [
+        "benchmark/graphbench_execute.py",
+        "tests/test_research_closure.py"
+      ],
+      "reproduction": "python -m pytest tests/test_research_closure.py -q"
+    },
+    {
+      "id": "graphbench-final-ag",
+      "status": "proposed_pending",
+      "configuration": "Previously reserved family-only review, matched A\u2013G",
+      "planned_counts": {
+        "cases": 32,
+        "questions": 160
+      },
+      "measurements": null,
+      "entrypoints": [
+        "benchmark/graphbench_execute.py",
+        "benchmark/graphbench.py"
+      ],
+      "blockers": [
+        "Independent source label review and adjudication",
+        "Externally retained design freeze and stage signer",
+        "Separate final inference authorization",
+        "Independent blinded free-text annotation",
+        "No OS-enforced Windows memory cap validated"
+      ],
+      "reproduction": "docs/FINAL_RESEARCH_AUDIT_CLOSURE.md"
+    }
+  ]
+}

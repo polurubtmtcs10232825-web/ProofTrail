@@ -1,0 +1,13 @@
+timestamp,user,ip,event_type,description
+2026-06-02T12:03:00Z,clerk-2,192.0.2.17,SESSION_CLOSED,demo-systems-inspection-01: inventory console session closed
+2026-06-02T05:07:01Z,routine-1,192.0.2.31,HEARTBEAT,Routine monitor check
+2026-06-02T06:14:02Z,routine-2,192.0.2.32,HEARTBEAT,Routine monitor check
+2026-06-02T07:21:03Z,routine-3,192.0.2.33,HEARTBEAT,Routine monitor check
+2026-06-02T02:28:04Z,routine-4,192.0.2.34,HEARTBEAT,Routine monitor check
+2026-06-02T03:35:05Z,routine-5,192.0.2.35,HEARTBEAT,Routine monitor check
+2026-06-02T04:42:06Z,routine-6,192.0.2.36,HEARTBEAT,Routine monitor check
+2026-06-02T05:49:07Z,routine-7,192.0.2.37,HEARTBEAT,Routine monitor check
+2026-06-02T06:56:08Z,routine-8,192.0.2.38,HEARTBEAT,Routine monitor check
+2026-06-02T07:03:09Z,routine-9,192.0.2.39,HEARTBEAT,Routine monitor check
+2026-06-02T02:10:10Z,routine-10,192.0.2.40,HEARTBEAT,Routine monitor check
+2026-06-02T03:17:11Z,routine-11,192.0.2.41,HEARTBEAT,Routine monitor check

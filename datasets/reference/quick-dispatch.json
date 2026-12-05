@@ -1,0 +1,43 @@
+{
+  "relevant_records": [
+    [
+      "calls.csv",
+      2
+    ],
+    [
+      "messages.csv",
+      2
+    ],
+    [
+      "payments.csv",
+      2
+    ],
+    [
+      "dispatch.eml",
+      1
+    ]
+  ],
+  "expected_recorded_order": [
+    [
+      "dispatch.eml",
+      1,
+      "calls.csv",
+      2
+    ],
+    [
+      "calls.csv",
+      2,
+      "messages.csv",
+      2
+    ],
+    [
+      "messages.csv",
+      2,
+      "payments.csv",
+      2
+    ]
+  ],
+  "review_notes": [
+    "Recorded proximity and shared demo fields are investigative leads."
+  ]
+}

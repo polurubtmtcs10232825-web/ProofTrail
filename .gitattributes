@@ -1,0 +1,14 @@
+# Keep historical proof implementation fingerprints byte-exact.
+/ingestors/common.py -text whitespace=cr-at-eol
+/ingestors/csv_ingestors.py -text whitespace=cr-at-eol
+/vault/registration.py -text whitespace=cr-at-eol
+/verify/typed_claims.py -text whitespace=cr-at-eol
+/reports/bound_proof.py -text whitespace=cr-at-eol
+/ingestors/native.py -text whitespace=cr-at-eol
+/reports/proof_support.py -text whitespace=cr-at-eol
+/ingestors/budgets.py -text whitespace=cr-at-eol
+/ingestors/communication_profiles.py -text whitespace=cr-at-eol
+/reports/compositional.py -text whitespace=cr-at-eol
+
+# Dataset fixture checksums cover exact bytes.
+/datasets/** -text

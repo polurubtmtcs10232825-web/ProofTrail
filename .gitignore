@@ -28,3 +28,42 @@ common (2).py
 
 # Generated case-specific proof records
 reports/*.json
+*.ptbundle
+
+benchmark_runs/
+
+# Local runtimes, credentials and case state
+venv/
+env/
+.venv*/
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+private_cases/
+case_data/
+local_cases/
+.streamlit/*.local.toml
+*.sqlite3-*
+*.sqlite-*
+*.db-*
+
+# Generated data and distribution artifacts
+reports/*.pdf
+reports/*.md
+*.safetensors
+*.gguf
+*.ckpt
+*.pth
+*.pt
+checkpoint-*/
+*.zip
+*.bundle
+*.tmp
+Thumbs.db
+Desktop.ini
+
+# Public synthetic fixtures are portable source inputs
+!datasets/**/evidence/*.csv

@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-import re
-import shutil
+from case_registry import require_case
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -22,11 +21,21 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def safe_case_id(case_id: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9_-]", "_", case_id.strip())
-    if not cleaned:
-        raise ValueError("Case ID must contain at least one valid character.")
-    return cleaned[:80]
+def storage_path(root, case_id, evidence_id):
+    import re
+    if not re.fullmatch(r"EV-[0-9A-F]{32}", evidence_id):
+        raise ValueError("Invalid evidence ID")
+    root = Path(root).absolute()
+    directory = root / case_id
+    path = directory / evidence_id
+    for component in (*reversed(path.parents), path):
+        if component.is_symlink() or component.is_junction() or (
+            component.exists() and getattr(component.lstat(), "st_file_attributes", 0) & 0x400
+        ):
+            raise ValueError("Linked evidence path")
+    if path.resolve().parent != directory or directory.parent != root:
+        raise ValueError("Invalid evidence location")
+    return path
 
 
 def init_db(db_path: Path) -> None:
@@ -60,16 +69,17 @@ def store_evidence(
     description: str,
 ) -> dict:
     init_db(db_path)
-    clean_case = safe_case_id(case_id)
-    evidence_id = "EV-" + uuid.uuid4().hex[:12].upper()
+    clean_case = require_case(db_path, case_id)
+    evidence_id = "EV-" + uuid.uuid4().hex.upper()
     # Keep only the filename, never trust a client-supplied directory path.
-    clean_name = Path(filename).name
+    clean_name = filename
     if not clean_name:
         raise ValueError("Invalid filename.")
 
-    case_dir = vault_dir / clean_case
+    destination = storage_path(vault_dir, clean_case, evidence_id)
+    case_dir = destination.parent
     case_dir.mkdir(parents=True, exist_ok=True)
-    destination = case_dir / f"{evidence_id}_{clean_name}"
+    storage_path(vault_dir, clean_case, evidence_id)
 
     digest = sha256_bytes(content)
     with destination.open("xb") as handle:
@@ -114,33 +124,30 @@ def store_evidence(
     }
 
 
-def list_evidence(db_path: Path, case_id: str | None = None) -> list[dict]:
+def list_evidence(db_path: Path, case_id: str) -> list[dict]:
     init_db(db_path)
     with sqlite3.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
-        if case_id:
-            rows = conn.execute(
-                "SELECT * FROM evidence WHERE case_id = ? ORDER BY received_at_utc DESC",
-                (safe_case_id(case_id),),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT * FROM evidence ORDER BY received_at_utc DESC"
-            ).fetchall()
+        rows = conn.execute(
+            "SELECT * FROM evidence WHERE case_id=? ORDER BY received_at_utc DESC",
+            (require_case(db_path, case_id),),
+        ).fetchall()
     return [dict(row) for row in rows]
 
 
-def verify_evidence(db_path: Path, evidence_id: str) -> dict:
+def verify_evidence(db_path: Path, evidence_id: str, case_id: str, vault_dir: Path) -> dict:
     with sqlite3.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
-            "SELECT * FROM evidence WHERE evidence_id = ?", (evidence_id,)
+            "SELECT * FROM evidence WHERE evidence_id = ? AND case_id=?", (evidence_id, require_case(db_path, case_id))
         ).fetchone()
 
     if row is None:
         raise ValueError("Evidence ID was not found.")
 
-    path = Path(row["stored_path"])
+    path = storage_path(vault_dir, case_id, evidence_id)
+    if path != Path(row["stored_path"]):
+        raise ValueError("Evidence path mismatch")
     expected = row["sha256"]
 
     if not path.is_file():

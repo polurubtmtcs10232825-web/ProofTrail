@@ -5,6 +5,8 @@ import hashlib
 import json
 import uuid
 
+from reports.bound_proof import export_bundle, freeze, replay_bundle
+
 from ingestors.event_store import get_events
 from verify.claim_verifier import (
     verify_transfer,
@@ -101,7 +103,7 @@ def create_proof(db_path, reports_dir, case_id, claim):
     return proof, proof_path
 
 
-def replay_proof(db_path, proof_path):
+def replay_proof(db_path, proof_path, case_id):
     """Check proof integrity, event snapshot and verification result."""
 
     proof_path = Path(proof_path)
@@ -110,6 +112,8 @@ def replay_proof(db_path, proof_path):
         proof_path.read_text(encoding="utf-8")
     )
 
+    if proof["case_id"] != case_id:
+        raise ValueError("Proof belongs to another case")
     stored_hash = proof.get("proof_sha256")
 
     content_without_hash = {
@@ -122,9 +126,7 @@ def replay_proof(db_path, proof_path):
         canonical_json(content_without_hash)
     )
 
-    proof_integrity = (
-        stored_hash == calculated_hash
-    )
+    proof_integrity = stored_hash == calculated_hash
 
     current_snapshot_hash = event_snapshot_hash(
         db_path,
@@ -169,6 +171,7 @@ def replay_proof(db_path, proof_path):
     )
 
     return {
+        "assurance": "LEGACY_LOCAL_SNAPSHOT",
         "proof_id": proof["proof_id"],
         "proof_integrity": proof_integrity,
         "event_data_unchanged": event_data_unchanged,
