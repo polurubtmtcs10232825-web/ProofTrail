@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from case_registry import require_case
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
@@ -96,6 +97,7 @@ def create_block(
     records: list[dict],
     actor: str,
     private_key: Ed25519PrivateKey,
+    *, registration_retry=False, lifecycle_retry=False,
 ) -> dict:
     if not records:
         raise ValueError("A block must contain at least one record.")
@@ -103,12 +105,41 @@ def create_block(
     if not actor.strip():
         raise ValueError("Block creator is required.")
 
+    for record in records:
+        if "case_id" in record or record.get("action") == "EVIDENCE_REGISTERED":
+            require_case(db_path, record.get("case_id"))
+
     normalized_records = [json.loads(canonical_json(record)) for record in records]
 
     init_blockchain_db(db_path)
 
     with sqlite3.connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
+
+        if lifecycle_retry:
+            if len(records)!=1 or records[0].get("schema")!="prooftrail.lifecycle.v1":
+                raise ValueError("Invalid lifecycle entry")
+            conn.execute("""CREATE TABLE IF NOT EXISTS lifecycle_operations (
+                operation_id TEXT PRIMARY KEY, block_number INTEGER NOT NULL)""")
+            previous=conn.execute("SELECT block_number FROM lifecycle_operations WHERE operation_id=?",
+                                  (records[0]["operation_id"],)).fetchone()
+            if previous:
+                conn.row_factory=sqlite3.Row
+                block=conn.execute("SELECT b.* FROM blocks b JOIN block_records r USING(block_number) "
+                                   "WHERE b.block_number=? AND r.record_json=? AND b.created_by=? AND b.public_key=?",
+                                   (previous[0],canonical_json(records[0]).decode(),actor.strip(),
+                                    private_key.public_key().public_bytes_raw().hex())).fetchone()
+                if not block:raise ValueError("Lifecycle operation ID already used")
+                return dict(block)
+        if registration_retry:
+            if len(records) != 1 or records[0].get("action") != "EVIDENCE_REGISTERED":
+                raise ValueError("Expected one registration")
+            conn.row_factory = sqlite3.Row
+            existing = conn.execute("""SELECT b.* FROM blocks b JOIN block_records r
+                USING(block_number) WHERE r.record_json=?""",
+                (canonical_json(records[0]).decode("utf-8"),)).fetchone()
+            if existing:
+                return dict(existing)
 
         previous = conn.execute("""
             SELECT block_number, block_hash
@@ -157,6 +188,8 @@ def create_block(
             for record in normalized_records
         ])
 
+        if lifecycle_retry:
+            conn.execute("INSERT INTO lifecycle_operations VALUES(?,?)",(records[0]["operation_id"],block_number))
         conn.commit()
 
     return {
@@ -179,6 +212,7 @@ def verify_blockchain(db_path: Path) -> dict:
 
         previous_hash = GENESIS_HASH
 
+        lifecycle_ids=set()
         for expected_number, row in enumerate(blocks, start=1):
             block = dict(row)
 
@@ -213,6 +247,12 @@ def verify_blockchain(db_path: Path) -> dict:
 
             parsed_records = [json.loads(item["record_json"]) for item in records]
 
+            for record in parsed_records:
+                if record.get("schema")=="prooftrail.lifecycle.v1":
+                    op=record.get("operation_id")
+                    if not isinstance(op,str) or op in lifecycle_ids:
+                        return dict(valid=False,failed_block=block["block_number"],reason="Repeated or missing lifecycle operation")
+                    lifecycle_ids.add(op)
             if len(parsed_records) != block["record_count"]:
                 return {
                     "valid": False,
@@ -250,3 +290,34 @@ def verify_blockchain(db_path: Path) -> dict:
         "latest_hash": previous_hash,
         "reason": "All blocks, Merkle roots, links and signatures verified.",
     }
+
+def registration_checkpoint(db_path: Path) -> dict:
+    """Export a verified ledger head for out-of-band pinning by the examiner."""
+    result = verify_blockchain(db_path)
+    if not result["valid"]:
+        raise ValueError(result["reason"])
+    return dict(schema="prooftrail.registration-head.v1",
+                block_count=result["checked_blocks"], head_sha256=result["latest_hash"])
+
+
+def attest(db_path,key,case,actor,operation_id,action,evidence,outcome,digest):
+    import re
+    if action not in {"INSPECT","INGEST","EXAMINE","REVIEW","PROOF_EXPORT","REPORT_EXPORT"}:
+        raise ValueError("Unsupported custody operation")
+    if str(uuid.UUID(operation_id))!=operation_id or not re.fullmatch("[a-f0-9]{64}",digest):
+        raise ValueError("Invalid operation ID or artifact digest")
+    record=dict(schema="prooftrail.lifecycle.v1",case_id=case,operation_id=operation_id,action=action,
+                evidence=sorted(set(evidence)),outcome=outcome,artifact_sha256=digest)
+    return create_block(db_path,[record],actor,key,lifecycle_retry=True)
+
+
+def compare_checkpoint(db_path,trusted):
+    if trusted.get("schema")!="prooftrail.registration-head.v1" or type(trusted.get("block_count"))!=int or trusted["block_count"]<0:
+        raise ValueError("Malformed trusted checkpoint")
+    head=registration_checkpoint(db_path)
+    if head["block_count"]<trusted["block_count"]:raise ValueError("Ledger shortened since checkpoint")
+    with sqlite3.connect(db_path) as conn:
+        row=conn.execute("SELECT block_hash FROM blocks WHERE block_number=?",(trusted["block_count"],)).fetchone()
+    expected=GENESIS_HASH if trusted["block_count"]==0 else row[0] if row else None
+    if expected!=trusted["head_sha256"]:raise ValueError("Checkpoint diverges from ledger")
+    return head

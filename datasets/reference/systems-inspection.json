@@ -1,0 +1,43 @@
+{
+  "relevant_records": [
+    [
+      "auth.log",
+      1
+    ],
+    [
+      "system.csv",
+      2
+    ],
+    [
+      "application.jsonl",
+      1
+    ],
+    [
+      "connection.log",
+      1
+    ]
+  ],
+  "expected_recorded_order": [
+    [
+      "auth.log",
+      1,
+      "application.jsonl",
+      1
+    ],
+    [
+      "application.jsonl",
+      1,
+      "connection.log",
+      1
+    ],
+    [
+      "connection.log",
+      1,
+      "system.csv",
+      2
+    ]
+  ],
+  "review_notes": [
+    "Recorded proximity and shared demo fields are investigative leads."
+  ]
+}

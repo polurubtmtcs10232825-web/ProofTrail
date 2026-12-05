@@ -1,0 +1,22 @@
+{"timestamp": "2026-06-03T12:05:00Z", "event_type": "MANIFEST_OPEN", "user": "clerk-3", "ip": "192.0.2.17", "message": "demo-mixed-depot-01: manifest viewed"}
+{"timestamp": "2026-06-03T06:07:01Z", "event_type": "SERVICE_TIMER", "user": "routine-1", "ip": "192.0.2.31", "message": "Scheduled housekeeping cycle 1"}
+{"timestamp": "2026-06-03T07:14:02Z", "event_type": "SERVICE_TIMER", "user": "routine-2", "ip": "192.0.2.32", "message": "Scheduled housekeeping cycle 2"}
+{"timestamp": "2026-06-03T02:21:03Z", "event_type": "SERVICE_TIMER", "user": "routine-3", "ip": "192.0.2.33", "message": "Scheduled housekeeping cycle 3"}
+{"timestamp": "2026-06-03T03:28:04Z", "event_type": "SERVICE_TIMER", "user": "routine-4", "ip": "192.0.2.34", "message": "Scheduled housekeeping cycle 4"}
+{"timestamp": "2026-06-03T04:35:05Z", "event_type": "SERVICE_TIMER", "user": "routine-5", "ip": "192.0.2.35", "message": "Scheduled housekeeping cycle 5"}
+{"timestamp": "2026-06-03T05:42:06Z", "event_type": "SERVICE_TIMER", "user": "routine-6", "ip": "192.0.2.36", "message": "Scheduled housekeeping cycle 6"}
+{"timestamp": "2026-06-03T06:49:07Z", "event_type": "SERVICE_TIMER", "user": "routine-7", "ip": "192.0.2.37", "message": "Scheduled housekeeping cycle 7"}
+{"timestamp": "2026-06-03T07:56:08Z", "event_type": "SERVICE_TIMER", "user": "routine-8", "ip": "192.0.2.38", "message": "Scheduled housekeeping cycle 8"}
+{"timestamp": "2026-06-03T02:03:09Z", "event_type": "SERVICE_TIMER", "user": "routine-9", "ip": "192.0.2.39", "message": "Scheduled housekeeping cycle 0"}
+{"timestamp": "2026-06-03T03:10:10Z", "event_type": "SERVICE_TIMER", "user": "routine-10", "ip": "192.0.2.40", "message": "Scheduled housekeeping cycle 1"}
+{"timestamp": "2026-06-03T04:17:11Z", "event_type": "SERVICE_TIMER", "user": "routine-11", "ip": "192.0.2.41", "message": "Scheduled housekeeping cycle 2"}
+{"timestamp": "2026-06-03T05:24:12Z", "event_type": "SERVICE_TIMER", "user": "routine-12", "ip": "192.0.2.42", "message": "Scheduled housekeeping cycle 3"}
+{"timestamp": "2026-06-03T06:31:13Z", "event_type": "SERVICE_TIMER", "user": "routine-13", "ip": "192.0.2.43", "message": "Scheduled housekeeping cycle 4"}
+{"timestamp": "2026-06-03T07:38:14Z", "event_type": "SERVICE_TIMER", "user": "routine-14", "ip": "192.0.2.44", "message": "Scheduled housekeeping cycle 5"}
+{"timestamp": "2026-06-03T02:45:15Z", "event_type": "SERVICE_TIMER", "user": "routine-15", "ip": "192.0.2.45", "message": "Scheduled housekeeping cycle 6"}
+{"timestamp": "2026-06-03T03:52:16Z", "event_type": "SERVICE_TIMER", "user": "routine-16", "ip": "192.0.2.46", "message": "Scheduled housekeeping cycle 7"}
+{"timestamp": "2026-06-03T04:59:17Z", "event_type": "SERVICE_TIMER", "user": "routine-17", "ip": "192.0.2.47", "message": "Scheduled housekeeping cycle 8"}
+{"timestamp": "2026-06-03T05:06:18Z", "event_type": "SERVICE_TIMER", "user": "routine-18", "ip": "192.0.2.48", "message": "Scheduled housekeeping cycle 0"}
+{"timestamp": "2026-06-03T06:13:19Z", "event_type": "SERVICE_TIMER", "user": "routine-0", "ip": "192.0.2.49", "message": "Scheduled housekeeping cycle 1"}
+{"timestamp": "2026-06-03T07:20:20Z", "event_type": "SERVICE_TIMER", "user": "routine-1", "ip": "192.0.2.50", "message": "Scheduled housekeeping cycle 2"}
+{"timestamp": "2026-06-03T02:27:21Z", "event_type": "SERVICE_TIMER", "user": "routine-2", "ip": "192.0.2.51", "message": "Scheduled housekeeping cycle 3"}

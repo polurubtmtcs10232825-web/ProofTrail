@@ -1,3 +1,4 @@
+import sys
 
 from pathlib import Path
 
@@ -8,7 +9,7 @@ from reports.proof_engine import (
 
 DB_PATH = Path("events.sqlite3")
 REPORTS_DIR = Path("reports")
-CASE_ID = "CASE-001"
+CASE_ID = sys.argv[1]
 
 claim = {
     "type": "TRANSFER",
@@ -35,7 +36,7 @@ print("\n--- REPLAYING PROOF ---")
 
 replay = replay_proof(
     DB_PATH,
-    proof_path,
+    proof_path, CASE_ID,
 )
 
 for key, value in replay.items():

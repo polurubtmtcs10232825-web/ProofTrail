@@ -1,0 +1,18 @@
+<86>1 2026-06-03T12:04:00Z inventory-depot sshd 104 LOG - demo-mixed-depot-01: console login accepted for clerk-3
+<86>1 2026-06-03T06:07:01Z service-lab-1 sshd 101 LOG - Routine scheduled service check
+<86>1 2026-06-03T07:14:02Z service-lab-2 sshd 102 LOG - Routine scheduled service check
+<86>1 2026-06-03T02:21:03Z service-lab-3 sshd 103 LOG - Routine scheduled service check
+<86>1 2026-06-03T03:28:04Z service-lab-4 sshd 104 LOG - Routine scheduled service check
+<86>1 2026-06-03T04:35:05Z service-lab-5 sshd 105 LOG - Routine scheduled service check
+<86>1 2026-06-03T05:42:06Z service-lab-6 sshd 106 LOG - Routine scheduled service check
+<86>1 2026-06-03T06:49:07Z service-lab-7 sshd 107 LOG - Routine scheduled service check
+<86>1 2026-06-03T07:56:08Z service-lab-8 sshd 108 LOG - Routine scheduled service check
+<86>1 2026-06-03T02:03:09Z service-lab-0 sshd 109 LOG - Routine scheduled service check
+<86>1 2026-06-03T03:10:10Z service-lab-1 sshd 110 LOG - Routine scheduled service check
+<86>1 2026-06-03T04:17:11Z service-lab-2 sshd 111 LOG - Routine scheduled service check
+<86>1 2026-06-03T05:24:12Z service-lab-3 sshd 112 LOG - Routine scheduled service check
+<86>1 2026-06-03T06:31:13Z service-lab-4 sshd 113 LOG - Routine scheduled service check
+<86>1 2026-06-03T07:38:14Z service-lab-5 sshd 114 LOG - Routine scheduled service check
+<86>1 2026-06-03T02:45:15Z service-lab-6 sshd 115 LOG - Routine scheduled service check
+<86>1 2026-06-03T03:52:16Z service-lab-7 sshd 116 LOG - Routine scheduled service check
+<86>1 2026-06-03T04:59:17Z service-lab-8 sshd 117 LOG - Routine scheduled service check

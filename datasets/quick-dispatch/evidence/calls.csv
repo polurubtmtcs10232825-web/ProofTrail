@@ -1,0 +1,8 @@
+timestamp,caller,receiver,duration_seconds,call_id
+2026-06-01T12:01:00Z,clerk-1,parts-desk-1,31,call-demo-quick-dispatch-01
+2026-06-01T04:07:01Z,routine-1,support-1,13,call-quick-dispatch-background-cdr-1
+2026-06-01T05:14:02Z,routine-2,support-2,14,call-quick-dispatch-background-cdr-2
+2026-06-01T06:21:03Z,routine-3,support-3,15,call-quick-dispatch-background-cdr-3
+2026-06-01T07:28:04Z,routine-4,support-4,16,call-quick-dispatch-background-cdr-4
+2026-06-01T02:35:05Z,routine-5,support-5,17,call-quick-dispatch-background-cdr-5
+2026-06-01T03:42:06Z,routine-6,support-6,18,call-quick-dispatch-background-cdr-6

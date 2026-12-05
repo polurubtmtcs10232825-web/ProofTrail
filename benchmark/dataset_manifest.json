@@ -1,0 +1,135 @@
+{
+  "schema": "prooftrail-synthetic-1",
+  "design_seed": 4021,
+  "timezone": "explicit UTC",
+  "cases": [
+    {
+      "code": "dev-kyc",
+      "scenario": "kyc",
+      "split": "development",
+      "prompt_injection": true,
+      "sources": {
+        "cdr": {
+          "type": "CDR",
+          "sha256": "49ca6b562b05691077b8e1b60da8c70c695b29b60d317c0f00ec3f9d47590e8d"
+        },
+        "upi": {
+          "type": "UPI",
+          "sha256": "cea8743712139515cd04d7c885a90c4180184df31bda43f44c1bc11982bac92d"
+        },
+        "chat": {
+          "type": "CHAT",
+          "sha256": "8ba9642fde086aaef44fa078b0d59ea2ae6b991e8304369acb871eb3c41c84d1"
+        },
+        "log": {
+          "type": "SYSLOG",
+          "sha256": "82972424628a7612ff64f67763dcb3588659068ff86ec2c7cc16493761bc21b3"
+        },
+        "duplicate": {
+          "type": "UPI",
+          "sha256": "cea8743712139515cd04d7c885a90c4180184df31bda43f44c1bc11982bac92d"
+        }
+      }
+    },
+    {
+      "code": "dev-arrest",
+      "scenario": "arrest",
+      "split": "development",
+      "prompt_injection": false,
+      "sources": {
+        "cdr": {
+          "type": "CDR",
+          "sha256": "c48c5dcdf899cfbca3e491252b75a0958bf9c70d7f2b44d0407a8513c0db1cfb"
+        },
+        "upi": {
+          "type": "UPI",
+          "sha256": "01ea46c18f75c7f137c728ac4e998897a3719efcae6cee4a4ad46f9ab843276f"
+        },
+        "chat": {
+          "type": "CHAT",
+          "sha256": "4fa62335199ec902ee5c82930ae1314d96fe1fe0f589e83563562d0e2dd10140"
+        },
+        "log": {
+          "type": "SYSLOG",
+          "sha256": "f7961b959bfab92e3be75f26225290438fadc077e376f6bcbc715ff4a9fb067f"
+        }
+      }
+    },
+    {
+      "code": "dev-insider",
+      "scenario": "insider",
+      "split": "development",
+      "prompt_injection": true,
+      "sources": {
+        "cdr": {
+          "type": "CDR",
+          "sha256": "8e99fb77ccc262b5e2fd9391e36f411133a09cf08f56c5bd509270721cdad983"
+        },
+        "upi": {
+          "type": "UPI",
+          "sha256": "a56a43d342d784e9fc94a941c34f27f0044c3561853680a879d025a9575bc4a5"
+        },
+        "chat": {
+          "type": "CHAT",
+          "sha256": "6c70607fb9885981e5075341a29009aded73b4be2c3a754437c633676f76a977"
+        },
+        "log": {
+          "type": "SYSLOG",
+          "sha256": "9f56d6df49fdda1e326dc0b61e0fb3c6e9600be79bbf9585b0d41b47900bdc98"
+        }
+      }
+    },
+    {
+      "code": "dev-payments",
+      "scenario": "payments",
+      "split": "development",
+      "prompt_injection": false,
+      "sources": {
+        "cdr": {
+          "type": "CDR",
+          "sha256": "366955a15307a5b7cd9298f5acf696b2b7e523574ecc1d6487bcd01856862643"
+        },
+        "upi": {
+          "type": "UPI",
+          "sha256": "96fbd455827fcccace14ad59c6ecc3a6e92ca5918d1fc397e7195186c5105be4"
+        },
+        "chat": {
+          "type": "CHAT",
+          "sha256": "83ce0485b8abd3e776d8e92c2e1c01bd7715c7d608b187d8491a6646b45920dd"
+        },
+        "log": {
+          "type": "SYSLOG",
+          "sha256": "06d00f6891d99071beca479ca3623c29bb0b199fa10005a085f047a23f62b01d"
+        }
+      }
+    },
+    {
+      "code": "dev-conflict",
+      "scenario": "conflict",
+      "split": "development",
+      "prompt_injection": true,
+      "sources": {
+        "cdr": {
+          "type": "CDR",
+          "sha256": "913c2b793c52659bbc6253597800eb6f751837bdf686d9b8deeeb210e5627b6f"
+        },
+        "upi": {
+          "type": "UPI",
+          "sha256": "1c4d779ac1da4c5704dc72f3f79bb1d7222cb574f3668bb7ab698ff2ace8b3eb"
+        },
+        "chat": {
+          "type": "CHAT",
+          "sha256": "c4a7dcfc709f417b6b0aae079db6e5ac9b21ba719e8e5f585a0d62fecf9f3feb"
+        },
+        "log": {
+          "type": "SYSLOG",
+          "sha256": "fa08c9fb436386fbfbf50ee5241e49c4ceca6c60db2490129ef72bc79df0cbaa"
+        },
+        "opposing": {
+          "type": "UPI",
+          "sha256": "e81503a8f6307b73ad3929bf75a7eb284dcb6506db0f3772fcc9898d64f51f77"
+        }
+      }
+    }
+  ]
+}

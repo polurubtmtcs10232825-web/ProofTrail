@@ -1,0 +1,5 @@
+timestamp,caller,receiver,duration_seconds,call_id
+2026-06-04T12:00:00Z,clerk-4,parts-desk-4,31,call-demo-disputed-receipt-01
+2026-06-04T07:07:01Z,routine-1,support-1,13,call-disputed-receipt-background-cdr-1
+2026-06-04T02:14:02Z,routine-2,support-2,14,call-disputed-receipt-background-cdr-2
+2026-06-04T03:21:03Z,routine-3,support-3,15,call-disputed-receipt-background-cdr-3

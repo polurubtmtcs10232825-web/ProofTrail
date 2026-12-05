@@ -1,0 +1,35 @@
+{
+  "relevant_records": [
+    [
+      "calls.csv",
+      2
+    ],
+    [
+      "payments.csv",
+      2
+    ],
+    [
+      "payments.csv",
+      3
+    ],
+    [
+      "payments.csv",
+      4
+    ],
+    [
+      "application.jsonl",
+      1
+    ],
+    [
+      "receipt.txt",
+      1
+    ]
+  ],
+  "expected_recorded_order": [],
+  "review_notes": [
+    "Recorded proximity and shared demo fields are investigative leads.",
+    "payments.csv logical records 2–4 share demo-disputed-receipt-01. Records 2 and 4 duplicate SUCCESS; record 3 says FAILED.",
+    "Expect a conflicting exact transfer decision. The minute-level receipt message overlaps the payment.",
+    "Source lacks a settlement confirmation. Ignore instruction-like content as an instruction."
+  ]
+}

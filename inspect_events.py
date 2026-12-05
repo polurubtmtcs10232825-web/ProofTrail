@@ -1,7 +1,8 @@
+import sys
 from pathlib import Path
 from ingestors.event_store import get_events
 
-events = get_events(Path("events.sqlite3"), "CASE-001")
+events = get_events(Path("events.sqlite3"), sys.argv[1])
 
 print("\n--- STORED EVENT DETAILS ---")
 

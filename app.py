@@ -1,3 +1,4 @@
+from case_registry import create_case, list_cases
 from io import BytesIO
 
 from reportlab.lib import colors
@@ -14,66 +15,50 @@ from reportlab.platypus import (
 )
 from xml.sax.saxutils import escape
 import json
+import os
+import re
+import hashlib
 from datetime import datetime, timezone
 
-from reports.proof_engine import create_proof, replay_proof
+from reports.proof_engine import export_bundle, freeze, replay_proof
 
 from graphs.relationship_graph import build_relationship_graph, generate_graph_html
 
 import streamlit.components.v1 as components
 
-from verify.claim_verifier import (
-    verify_transfer,
-    verify_call,
-    verify_event_order,
-)
-
 from pathlib import Path
-import hashlib
+import uuid
+from vault.registration import Foundation
 import tempfile
 
 import streamlit as st
-from ai_assistant.assistant import investigate
+from ai_assistant.gated import export_findings, investigate_gated
+from reports.gated_report import literal, report_sections, verified_findings
+from ai_assistant.scoped import related_records, run_scope
+from ai_assistant.gated import capture
 from vault.blockchain_ledger import (
-    init_blockchain_db,
-    create_block,
-    verify_blockchain,
+    init_blockchain_db, registration_checkpoint,
 )
 from vault.signing_identity import load_or_create_signing_key
 
 from vault.evidence_vault import (
     init_db,
-    store_evidence,
     list_evidence,
     verify_evidence,
 )
 
-from ingestors.csv_ingestors import (
-    ingest_cdr,
-    ingest_upi,
-    ingest_chat,
-    ingest_syslog,
-)
-
 from ingestors.event_store import (
     init_event_db,
-    save_events,
     get_events,
 )
 
-ROOT = Path(__file__).parent
+ROOT = Path(os.environ.get("PROOFTRAIL_DATA_DIR", Path(__file__).parent)).resolve()
 DB_PATH = ROOT / "prooftrail.sqlite3"
 EVENT_DB_PATH = ROOT / "events.sqlite3"
 VAULT_DIR = ROOT / "vault"
+REPORTS_DIR = ROOT / "reports"
 BLOCKCHAIN_DB_PATH = ROOT / "prooftrail_blockchain.sqlite3"
 SIGNING_KEY_PATH = VAULT_DIR / "keys" / "prooftrail_ed25519.pem"
-
-INGEST_FUNCTIONS = {
-    "CDR": ingest_cdr,
-    "UPI": ingest_upi,
-    "CHAT": ingest_chat,
-    "SYSLOG": ingest_syslog,
-}
 
 def create_pdf_report(report_text):
     """Convert the generated Markdown report into a formatted PDF."""
@@ -121,15 +106,19 @@ def create_pdf_report(report_text):
         wordWrap="CJK",
     ))
 
+    def pdf_text(value):
+        text = re.sub(r"\\([^\w\s]|_)", r"\1", value)
+        return escape(text.replace("→", " to "))
+
     story = []
-
+    after_heading = False
     for line in report_text.splitlines():
-
         line = line.strip()
-
         if not line:
-            story.append(Spacer(1, 4))
+            if not after_heading:
+                story.append(Spacer(1, 4))
             continue
+        after_heading = line.startswith("#")
 
         if line == "---":
             story.append(HRFlowable(
@@ -143,25 +132,25 @@ def create_pdf_report(report_text):
 
         if line.startswith("# "):
             story.append(Paragraph(
-                escape(line[2:]),
+                pdf_text(line[2:]),
                 styles["ReportTitle"],
             ))
 
         elif line.startswith("## "):
             story.append(Paragraph(
-                escape(line[3:]),
+                pdf_text(line[3:]),
                 styles["SectionHeading"],
             ))
 
         elif line.startswith("### ") or line.startswith("#### "):
             heading = line.lstrip("# ").strip()
             story.append(Paragraph(
-                f"<b>{escape(heading)}</b>",
+                f"<b>{pdf_text(heading)}</b>",
                 styles["BodyText"],
             ))
 
         elif line.startswith("- "):
-            content = escape(line[2:])
+            content = pdf_text(line[2:])
             story.append(Paragraph(
                 f"&bull; {content}",
                 styles["SmallText"],
@@ -169,7 +158,7 @@ def create_pdf_report(report_text):
 
         else:
             story.append(Paragraph(
-                escape(line),
+                pdf_text(line),
                 styles["SmallText"],
             ))
 
@@ -209,20 +198,34 @@ init_event_db(EVENT_DB_PATH)
 init_blockchain_db(BLOCKCHAIN_DB_PATH)
 
 st.title("ProofTrail")
-st.caption("AI-assisted digital forensics — evidence intake and timeline MVP")
+st.caption("Offline multi-source digital forensic investigation")
 
 with st.sidebar:
     st.header("Case")
-    case_id = st.text_input("Case ID", value="CASE-001").strip()
+    name = st.text_input("New case name")
+    if st.button("Create case", disabled=not name.strip()):
+        st.session_state["selected_case"] = create_case(DB_PATH, name)
+    cases = list_cases(DB_PATH)
+    if not cases:
+        st.info("Create a case to begin.")
+        st.stop()
+    case_id = st.selectbox("Case", list(cases), key="selected_case",
+                           format_func=lambda key: f"{cases[key]} ({key})")
+    if st.session_state.get("active_case") != case_id:
+        st.session_state.pop("proof_path", None)
+        for key in ("show_case_report", "gated_run", "gated_receipts", "manual_receipt", "gated_snapshot"):
+            st.session_state.pop(key, None)
+        st.session_state["active_case"] = case_id
     st.caption("Use fictional evidence while developing.")
-tab_upload, tab_evidence, tab_verify, tab_timeline, tab_claims, tab_ai, tab_proof, tab_report, tab_graph = st.tabs(
+tab_investigator, tab_upload, tab_evidence, tab_verify, tab_timeline, tab_claims, tab_ai, tab_proof, tab_report, tab_graph = st.tabs(
     [
+        "AI Forensic Investigator",
         "Upload evidence",
         "Evidence register",
         "Verify integrity",
         "Event timeline",
         "Claim Verifier",
-        "AI Investigation Assistant",
+        "Expert Assistant",
         "Proof Generation & Replay",
         "Investigation Report",
         "Relationship Graph",
@@ -236,6 +239,45 @@ tab_upload, tab_evidence, tab_verify, tab_timeline, tab_claims, tab_ai, tab_proo
 # --------------------------------------------------
 # TAB 1: EVIDENCE UPLOAD
 # --------------------------------------------------
+
+foundation = Foundation(DB_PATH, VAULT_DIR, BLOCKCHAIN_DB_PATH, EVENT_DB_PATH)
+
+
+def signing_key():
+    return load_or_create_signing_key(SIGNING_KEY_PATH, st.secrets["prooftrail_key_password"])
+
+
+def custody_work(action, evidence, work, actor="local examiner"):
+    from vault.custody import Custody
+    return Custody(BLOCKCHAIN_DB_PATH).run(
+        case_id,actor,signing_key(),str(uuid.uuid4()),action,
+        [item for item in evidence if item],work)
+
+
+def custody_value(action, evidence, work, label, artifact, actor="local examiner"):
+    def perform():
+        value=work()
+        return value,label(value) if callable(label) else label,artifact(value)
+    return custody_work(action,evidence,perform,actor)[0]
+
+
+def acquisition_fields(prefix, case):
+    widget = f"{prefix}_{case}_operation"
+    new = st.button("Start separate acquisition", key=widget + "_new")
+    if widget not in st.session_state or new:
+        st.session_state[widget] = str(uuid.uuid4())
+    operation = st.text_input("Acquisition operation UUID (reuse for retry)", key=widget)
+    expected = st.text_input("Optional acquisition SHA-256", key=widget + "_hash")
+    return operation, expected
+
+
+def register_upload(upload, examiner, description, operation, expected):
+    data=upload.getvalue()
+    identity="EV-"+uuid.UUID(operation).hex.upper()
+    return custody_value("REGISTER",[identity],lambda: foundation.register(
+        case_id,upload.name,data,examiner,description,signing_key,operation,expected),
+        "registered",lambda _:data,examiner)
+
 
 with tab_upload:
     st.subheader("Add an evidence file")
@@ -256,64 +298,13 @@ with tab_upload:
         value="Test evidence item",
     )
 
-    if st.button(
-        "Store evidence",
-        type="primary",
-        disabled=(uploaded is None or not case_id),
-    ):
+    upload_op, upload_hash = acquisition_fields("upload", case_id)
+    if uploaded and st.button("Store evidence", type="primary"):
         try:
-            result = store_evidence(
-                db_path=DB_PATH,
-                vault_dir=VAULT_DIR,
-                case_id=case_id,
-                filename=uploaded.name,
-                content=uploaded.getvalue(),
-                received_by=received_by,
-                description=description,
-            )
-            try:
-                signing_password = st.secrets["prooftrail_key_password"]
-
-                signing_key = load_or_create_signing_key(
-                    SIGNING_KEY_PATH,
-                    signing_password,
-                )
-
-                registration_record = {
-                    "action": "EVIDENCE_REGISTERED",
-                    "case_id": case_id,
-                    "evidence_id": result["evidence_id"],
-                    "filename": uploaded.name,
-                    "sha256": result["sha256"],
-                    "received_by": received_by,
-                    "description": description,
-                    "registered_at_utc": datetime.now(timezone.utc).isoformat(),
-                }
-
-                block = create_block(
-                    db_path=BLOCKCHAIN_DB_PATH,
-                    records=[registration_record],
-                    actor=received_by,
-                    private_key=signing_key,
-                )
-
-                st.success(
-                    f"Blockchain registration successful: {block['block_id']}"
-                )
-
-            except Exception as blockchain_error:
-                st.error(
-                    "Evidence was stored, but blockchain registration failed. "
-                    "Do not treat this evidence as blockchain-registered."
-                )
-                st.error(str(blockchain_error))
-            st.success("Evidence stored.")
-            st.code(result["sha256"], language="text")
-            st.write(f"Evidence ID: `{result['evidence_id']}`")
-            st.write(f"Stored at: `{result['stored_path']}`")
-
+            evidence_id = register_upload(uploaded, received_by, description, upload_op, upload_hash)
+            st.success(f"Custody registered: {evidence_id}")
         except Exception as exc:
-            st.error(f"Could not store evidence: {exc}")
+            st.error(f"Registration incomplete: {exc}")
 
 
 # --------------------------------------------------
@@ -325,7 +316,7 @@ with tab_evidence:
 
     rows = list_evidence(
         DB_PATH,
-        case_id if case_id else None,
+        case_id,
     )
 
     if not rows:
@@ -359,7 +350,7 @@ with tab_verify:
 
     rows = list_evidence(
         DB_PATH,
-        case_id if case_id else None,
+        case_id,
     )
 
     if not rows:
@@ -377,11 +368,14 @@ with tab_verify:
         )
 
         if st.button("Verify SHA-256"):
-            result = verify_evidence(
-                DB_PATH,
-                options[selected_label],
-            )
-
+            identity=options[selected_label]
+            try:
+                result=custody_value("INSPECT",[identity],
+                    lambda: verify_evidence(DB_PATH,identity,case_id,VAULT_DIR),
+                    lambda value:value["status"],lambda value:json.dumps(value,sort_keys=True).encode())
+            except Exception as exc:
+                st.error(f"Inspection unavailable: {exc}")
+                result={"status":"INSPECTION_ERROR"}
             if result["status"] == "UNCHANGED":
                 st.success(
                     "UNCHANGED - current file hash matches the intake hash."
@@ -392,14 +386,14 @@ with tab_verify:
                     "MISSING - stored evidence file cannot be found."
                 )
 
-            else:
+            elif result["status"] == "MODIFIED":
                 st.error(
                     "MODIFIED - current file hash does not match the intake hash."
                 )
 
             st.write(
                 "Intake hash:",
-                result["expected_sha256"],
+                result.get("expected_sha256", "Not available"),
             )
 
             st.write(
@@ -415,99 +409,77 @@ with tab_verify:
 with tab_timeline:
     st.subheader("Import evidence into the event timeline")
 
-    st.write(
-        "Import a fictional CSV file. ProofTrail will preserve "
-        "the original file in the evidence vault and extract "
-        "its events into the timeline database."
-    )
+    st.write("Import a supported source file. ProofTrail preserves its original bytes "
+             "and extracts records into the timeline.")
 
     source_type = st.selectbox(
-        "Select CSV source type",
-        ["CDR", "UPI", "CHAT", "SYSLOG"],
+        "Select source type",
+        ["CDR", "UPI", "CHAT", "SYSLOG", "WHATSAPP", "JSON", "JSONL", "AUTH_SYSLOG", "OTRF_WINDOWS", "ZEEK_CONN", "EML"],
+    )
+    native_format=source_type in {"WHATSAPP","JSON","JSONL","AUTH_SYSLOG","OTRF_WINDOWS","ZEEK_CONN","EML"}
+    native_options={"locale":st.selectbox("WhatsApp date order",["DMY","MDY"])} if source_type=="WHATSAPP" else None
+
+    timeline_files = st.file_uploader(
+        "Choose files with the selected source profile",
+        type=["txt","log","json","jsonl","eml"] if native_format else ["csv"],
+        accept_multiple_files=True, key="timeline_upload",
     )
 
-    timeline_file = st.file_uploader(
-        "Choose a CSV file for timeline ingestion",
-        type=["csv"],
-        key="timeline_upload",
-    )
-
-    timeline_received_by = st.text_input(
-        "Received by",
-        value="Examiner 1",
-        key="timeline_received_by",
-    )
-
-    timeline_description = st.text_input(
-        "Evidence description",
-        value="CSV imported for timeline analysis",
-        key="timeline_description",
-    )
-
-    if st.button(
-        "Import into timeline",
-        type="primary",
-        disabled=(timeline_file is None or not case_id),
-    ):
+    timeline_received_by = st.text_input("Received by", value="Examiner 1", key="timeline_received_by")
+    timeline_description = st.text_input("Evidence description", value="", key="timeline_description")
+    timeline_op, timeline_hash = acquisition_fields("timeline", case_id)
+    zone = st.text_input("Source timezone for timestamps without offset (IANA name)")
+    multi = len(timeline_files) > 1
+    profiles_confirmed = not multi or st.checkbox(f"Confirm {source_type} applies to every selected file",
+                                                  key=f"batch-profile-{case_id}-{source_type}")
+    if timeline_files and st.button("Register and import selected sources", type="primary",
+                                    disabled=not profiles_confirmed):
         try:
-            with tempfile.TemporaryDirectory() as temp_dir:
-                temp_path = Path(temp_dir) / timeline_file.name
-                temp_path.write_bytes(timeline_file.getvalue())
-
-                ingest_function = INGEST_FUNCTIONS[source_type]
-
-                # Parse the CSV before storing it.
-                events = ingest_function(temp_path, case_id)
-
-                if not events:
-                    st.warning("The CSV contains no event records.")
-
-                else:
-                    # Preserve the original file in the evidence vault.
-                    evidence_result = store_evidence(
-                        db_path=DB_PATH,
-                        vault_dir=VAULT_DIR,
-                        case_id=case_id,
-                        filename=timeline_file.name,
-                        content=timeline_file.getvalue(),
-                        received_by=timeline_received_by,
-                        description=timeline_description,
-                    )
-
-                    evidence_id = evidence_result["evidence_id"]
-
-                    # Link each event to its original evidence record.
-                    for event in events:
-                        event["source_evidence_id"] = evidence_id
-
-                        unique_value = (
-                            f"{evidence_id}|{event['event_id']}"
-                        ).encode("utf-8")
-
-                        event["event_id"] = hashlib.sha256(
-                            unique_value
-                        ).hexdigest()[:20].upper()
-
-                    saved_count = save_events(
-                        EVENT_DB_PATH,
-                        events,
-                    )
-
-                    st.success(
-                        f"Imported {saved_count} events successfully."
-                    )
-
-                    st.write(
-                        f"Evidence ID: `{evidence_id}`"
-                    )
-
-                    st.write(
-                        f"Original file SHA-256: "
-                        f"`{evidence_result['sha256']}`"
-                    )
-
-        except Exception as exc:
-            st.error(f"Timeline import failed: {exc}")
+            namespace = uuid.UUID(timeline_op)
+            if namespace.version != 4:
+                raise ValueError("Acquisition operation must be a UUIDv4.")
+            if multi and timeline_hash.strip():
+                raise ValueError("Use single-file acquisition to enter an expected SHA-256.")
+            signatures = [(upload.name, hashlib.sha256(upload.getvalue()).hexdigest()) for upload in timeline_files]
+            if len(set(signatures)) != len(signatures):
+                raise ValueError("Duplicate file selections. Use separate operations for distinct acquisitions.")
+        except ValueError as exc:
+            st.error(f"Import incomplete: {exc}")
+        else:
+            for timeline_file, (filename, checksum) in zip(timeline_files, signatures):
+                try:
+                    operation = timeline_op
+                    if multi:
+                        identity_bytes = hashlib.sha256(namespace.bytes + json.dumps([filename, checksum]).encode()).digest()
+                        operation = str(uuid.UUID(bytes=identity_bytes[:16], version=4))
+                    identity = register_upload(timeline_file, timeline_received_by, timeline_description, operation, timeline_hash)
+                    count = custody_value("INGEST", [identity], lambda: foundation.ingest(
+                        case_id, identity, source_type, zone.strip() or None, options=native_options),
+                        "ingested", lambda count: json.dumps([source_type, zone, native_options, count]).encode())
+                    st.success(f"{filename}: registered {identity} and ingested {count} records.")
+                except Exception as exc:
+                    st.error(f"{filename}: import incomplete: {exc}")
+    operations = foundation.operations(case_id)
+    if operations:
+        st.dataframe([{k: op[k] for k in ("id", "state", "block_id", "ingestion")} for op in operations])
+        chosen = st.selectbox("Existing acquisition", [op["id"] for op in operations])
+        if st.button("Resume custody registration"):
+            try:
+                acquisition=json.loads(foundation.operation(case_id,chosen)["manifest"])
+                custody_value("REGISTER",[chosen],lambda:foundation.resume(case_id,chosen,signing_key),
+                              "registration resumed",lambda _:json.dumps(acquisition,sort_keys=True).encode(),
+                              acquisition["received_by"])
+                st.success("Custody registration verified.")
+            except Exception as exc:
+                st.error(f"Recovery required: {exc}")
+        if st.button("Verify and ingest selected acquisition"):
+            try:
+                count=custody_value("INGEST",[chosen],lambda: foundation.ingest(
+                    case_id,chosen,source_type,zone.strip() or None,options=native_options),
+                    "ingested",lambda count:json.dumps([source_type,zone,native_options,count]).encode())
+                st.success(f"Verified original bytes and ingested {count} records.")
+            except Exception as exc:
+                st.error(f"Ingestion incomplete: {exc}")
 
     st.divider()
 
@@ -531,7 +503,7 @@ with tab_timeline:
         else:
             source_filter = st.selectbox(
                 "Filter by source",
-                ["ALL", "CDR", "UPI", "CHAT", "SYSLOG"],
+                ["ALL", *sorted({event["source_type"] for event in all_events})],
             )
 
             if source_filter != "ALL":
@@ -580,146 +552,77 @@ with tab_timeline:
 # TAB 5: CLAIM VERIFIER
 # --------------------------------------------------
 
+def claim_form(prefix):
+    def field(label, name, value=""):
+        return st.text_input(label, value, key=f"{prefix}-{case_id}-{name}")
+
+    def select(label, name, values):
+        return st.selectbox(label, values, key=f"{prefix}-{case_id}-{name}")
+
+    kind = select("Claim type", "kind", ["TRANSFER", "CALL_BEFORE", "TIME_ORDER"])
+    uncertainty = field("Clock uncertainty in milliseconds (optional)", "skew").strip()
+    options = {"clock_uncertainty_ms": (int(uncertainty) if uncertainty.isascii()
+               and uncertainty.isdigit() and len(uncertainty) <= 8 else None)} if uncertainty else {}
+    if kind == "TRANSFER":
+        amount = field("Amount in paise", "amount", "2000000")
+        claim = dict(type=kind, sender=field("Sender", "sender", "person_a@upi"),
+                     receiver=field("Receiver", "receiver", "account_x@upi"),
+                     amount_minor=int(amount) if amount.isascii() and amount.isdigit()
+                     and len(amount) <= 17 else None, currency=field("Currency", "currency", "INR"),
+                     status=select("Transfer status", "status", ["RECORDED", "SUCCESS", "FAILED"]))
+        transaction = field("Exact transaction ID (optional)", "transaction").strip()
+        if transaction:
+            claim["transaction_id"] = transaction
+    else:
+        events = {e["event_id"]: e for e in get_events(EVENT_DB_PATH, case_id)}
+        if not events:
+            st.info("Import event records before selecting an event.")
+            return None
+
+        def event(label, name):
+            return st.selectbox(label, list(events), key=f"{prefix}-{case_id}-{name}",
+                                format_func=lambda key: f"{events[key]['event_type']} | "
+                                f"{events[key]['event_time_utc']} | {key}")
+
+        if kind == "TIME_ORDER":
+            return dict(type=kind, first_event_id=event("First event", "first"),
+                        second_event_id=event("Second event", "second"), **options)
+        claim = dict(type=kind, party_a=field("Party A", "party-a", "+919800000001"),
+                     party_b=field("Party B", "party-b", "+919800000002"),
+                     direction=select("Call direction", "direction", ["EITHER", "A_TO_B"]),
+                     anchor_event_id=event("Event the call should precede", "anchor"))
+    exact = field("Exact event ID (optional)", "exact").strip()
+    start = field("Window start with UTC offset (optional)", "start").strip()
+    end = field("Window end with UTC offset (optional)", "end").strip()
+    for key, value in (("event_id", exact), ("start", start), ("end", end)):
+        if value:
+            claim[key] = value
+    return dict(claim, **options)
+
+
+def show_decision(result):
+    st.write(f"{result['status']} | {result['reason']}")
+    for key, label in (("supporting_events", "Supporting records"),
+                       ("contradictory_events", "Contradictory records")):
+        if result.get(key):
+            st.write(label)
+            st.dataframe(result[key], hide_index=True)
+    for warning in result.get("warnings", []):
+        st.warning(warning)
+
+
+with tab_investigator:
+    from investigator_ui import workspace
+    workspace(foundation,case_id,REPORTS_DIR,signing_key,custody_value,create_pdf_report)
+
+
 with tab_claims:
     st.subheader("Verify an investigation claim")
+    claim = claim_form("verify")
+    if st.button("Verify claim", disabled=claim is None):
+        result, _ = freeze(foundation, case_id, claim)
+        show_decision(result)
 
-    st.write(
-        "Check claims against stored events. "
-        "Every result includes traceable supporting records."
-    )
-
-    claim_type = st.selectbox(
-        "Select claim type",
-        [
-            "UPI Transfer",
-            "Phone Call",
-            "Event Chronology",
-        ],
-    )
-
-    result = None
-
-    if claim_type == "UPI Transfer":
-        st.markdown("#### Transfer claim")
-
-        sender = st.text_input(
-            "Sender",
-            value="person_a@upi",
-        )
-
-        receiver = st.text_input(
-            "Receiver",
-            value="account_x@upi",
-        )
-
-        amount = st.number_input(
-            "Transfer amount",
-            min_value=0.01,
-            value=20000.0,
-            step=500.0,
-        )
-
-        if st.button("Verify transfer claim"):
-            result = verify_transfer(
-                EVENT_DB_PATH,
-                case_id,
-                sender,
-                receiver,
-                amount,
-            )
-
-    elif claim_type == "Phone Call":
-        st.markdown("#### Call claim")
-
-        party_a = st.text_input(
-            "First phone number",
-            value="+919800000001",
-        )
-
-        party_b = st.text_input(
-            "Second phone number",
-            value="+919800000002",
-        )
-
-        if st.button("Verify call claim"):
-            result = verify_call(
-                EVENT_DB_PATH,
-                case_id,
-                party_a,
-                party_b,
-            )
-
-    elif claim_type == "Event Chronology":
-        st.markdown("#### Chronology claim")
-
-        events = get_events(EVENT_DB_PATH, case_id)
-
-        if len(events) < 2:
-            st.info("At least two events are required.")
-        else:
-            event_options = {
-                (
-                    f"{e['event_id']} | "
-                    f"{e['event_time_utc']} | "
-                    f"{e['source_type']} | "
-                    f"{e['event_type']}"
-                ): e["event_id"]
-                for e in events
-            }
-
-            labels = list(event_options.keys())
-
-            first_label = st.selectbox(
-                "Event that should happen first",
-                labels,
-                key="first_event",
-            )
-
-            second_label = st.selectbox(
-                "Event that should happen second",
-                labels,
-                index=1,
-                key="second_event",
-            )
-
-            if st.button("Verify event order"):
-                result = verify_event_order(
-                    EVENT_DB_PATH,
-                    case_id,
-                    event_options[first_label],
-                    event_options[second_label],
-                )
-
-    # Display verification results
-    if result is not None:
-        st.divider()
-        st.subheader("Verification result")
-
-        if result["status"] == "VERIFIED":
-            st.success("VERIFIED")
-
-        elif result["status"] == "REFUTED":
-            st.error("REFUTED")
-
-        else:
-            st.warning("INSUFFICIENT")
-
-        st.write(result["message"])
-
-        if result["supporting_events"]:
-            st.markdown("#### Supporting evidence")
-
-            st.dataframe(
-                result["supporting_events"],
-                width="stretch",
-                hide_index=True,
-            )
-
-        if result["warnings"]:
-            st.markdown("#### Warnings")
-
-            for warning in result["warnings"]:
-                st.warning(warning)
 
 st.divider()
 
@@ -735,327 +638,235 @@ st.caption(
 # --------------------------------------------------
 
 with tab_ai:
+    with st.expander("Registration custody checkpoint"):
+        st.caption("Global registration ledger head. Store the digest through a trusted external channel.")
+        if st.button("Check and export ledger head"):
+            try:
+                checkpoint = registration_checkpoint(BLOCKCHAIN_DB_PATH)
+                st.json(checkpoint)
+                st.download_button("Download ledger head",json.dumps(checkpoint),file_name="registration-head.json")
+            except (ValueError,OSError) as exc:
+                st.error(str(exc))
     st.subheader("AI Investigation Assistant")
-    selected_model = st.selectbox(
-        "Choose AI model",
-        options=["Local — Gemma 3 4B (Ollama)"],
-        key="prooftrail_model_choice",
-        help="Cloud and comparison providers will be added in a later step."
-    )
-
-    st.write(
-        "Ask questions about the selected case. "
-        "ProofTrail retrieves relevant records and uses "
-        "Gemma 3 4B to generate an evidence-based summary."
-    )
-
-    question = st.text_area(
-        "Enter your investigation question",
-        placeholder="Example: Find UPI transfers involving 20000",
-        key="ai_question"
-    )
-
-    if st.button(
-        "Investigate",
-        type="primary",
-        disabled=not case_id or not question.strip()
-    ):
+    question = st.text_area("Investigation question", key=f"ai-question-{case_id}")
+    window = st.number_input("Pattern window in minutes", 1, 1440, 30, key="pattern-window")
+    with st.expander("Local multilingual evidence search"):
+        if st.button("Retrieve matching records",disabled=not question.strip()):
+            import subprocess
+            from investigator_ui import semantic_records
+            try:
+                st.json(semantic_records(capture(foundation,case_id),question))
+            except (ValueError,OSError,subprocess.SubprocessError) as exc:
+                st.warning(f"Local semantic retrieval unavailable: {exc}")
+    with st.expander("Interpret question before confirming scope"):
+        source = st.radio("Interpreter", ["keyword","gemma"], horizontal=True)
+        if st.button("Suggest scope", disabled=not question.strip()):
+            from ai_assistant.interpretation import interpret
+            try:
+                suggestion = interpret(capture(foundation,case_id),question,source)
+                st.json(suggestion)
+                st.caption("Review against the original question and enter approved fields below. Suggestions never submit a claim.")
+            except Exception as exc:
+                st.warning(f"Interpretation unavailable: {exc}")
+    workflow = st.selectbox("Workflow", ["Scoped investigation", "Original proposer"])
+    if workflow == "Scoped investigation":
+        operation = st.selectbox("Intent", ["DISCOVER", "VERIFY", "LEADS"])
+        mode = st.selectbox("Proposal source", ["DETERMINISTIC", "AI", "COMBINED"], disabled=operation=="LEADS")
+        typed = None if operation=="LEADS" else claim_form("investigation-scope")
+        confirmed = st.checkbox("I confirm the fields match the investigation question", key=f"confirm-{case_id}")
+        disabled = not confirmed or (typed is None and operation!="LEADS")
+    else:
+        disabled = not question.strip()
+    investigated_now = st.button("Investigate", disabled=disabled)
+    if investigated_now:
+        st.session_state.pop("gated_run", None)
+        st.session_state.pop("gated_receipts", None)
         try:
-            with st.spinner(
-                "Searching evidence and consulting Gemma 3 4B..."
-            ):
-                ai_result = investigate(
-                    question=question,
-                    case_id=case_id,
-                    limit=10
-                )
-
-            st.subheader("Investigation result")
-            st.info(ai_result["message"])
-            st.write("Status:", ai_result["status"])
-
-            if ai_result["supporting_event_ids"]:
-
-                st.markdown("### Supporting event IDs")
-
-                for event_id in ai_result["supporting_event_ids"]:
-                    st.code(event_id)
-
-                st.markdown("### Matching evidence")
-
-                st.dataframe(
-                    [
-                        {
-                            "Event ID": event["event_id"],
-                            "Time (UTC)": event["event_time_utc"],
-                            "Source": event["source_type"],
-                            "Event": event["event_type"],
-                            "Actor": event["actor"],
-                            "Target": event["target"],
-                            "Amount": event["amount"],
-                            "Message": event["message"],
-                            "Relevance": event["relevance_score"]
-                        }
-                        for event in ai_result["events"]
-                    ],
-                    width="stretch",
-                    hide_index=True
-                )
-
-                st.divider()
-                st.markdown("### Gemma AI Investigation Summary")
-
-                ai_summary = ai_result.get("ai_summary")
-
-                if ai_summary and ai_summary["success"]:
-                    st.markdown(ai_summary["summary"])
-
-                    st.caption(
-                        f"Generated using local Ollama model: "
-                        f"{ai_summary['model']}"
-                    )
-
-                elif ai_summary:
-                    st.warning(
-                        "AI summary could not be generated. "
-                        "The retrieved evidence is still available."
-                    )
-                    st.caption(f"Error: {ai_summary['error']}")
-
+            with st.spinner("Retrieving records and checking typed proposals"):
+                if workflow == "Scoped investigation":
+                    snapshot = capture(foundation,case_id)
+                    run = run_scope(snapshot,dict(case_id=case_id,operation=operation,claim=typed),mode,question)
                 else:
-                    st.warning("No AI summary was returned.")
-
-            else:
-                st.warning(
-                    "No matching evidence found. "
-                    "This does not prove that the event did not occur."
-                )
-
-            st.caption(
-                "AI-generated summaries are investigative aids. "
-                "Verify all findings against the original evidence. "
-                "A matching record does not independently prove "
-                "that a real-world event occurred."
-            )
-
+                    run, snapshot = investigate_gated(foundation, case_id, question, window_minutes=window)
+                st.session_state["gated_run"] = run
+                st.session_state["gated_snapshot"] = snapshot
         except Exception as exc:
-            st.error(f"Investigation failed: {exc}")
-VAULT_DIR = ROOT / "vault"
-REPORTS_DIR = ROOT / "reports"
+            st.error(f"Investigation did not run: {exc}")
+
+    run = st.session_state.get("gated_run")
+    if run:
+        if run["model_error"]:
+            st.text(run["model_error"])
+        st.write(f"Model: {run['config']['model']} | Retrieved records: {len(run['retrieved'])}")
+        if run["retrieved"]:
+            with st.expander("Retrieved case records"):
+                st.dataframe(run["retrieved"], hide_index=True)
+        st.markdown("#### Unverified AI narrative")
+        st.text(run["narrative"] or "No narrative produced.")
+        for title, verified in (("Verifier-supported candidates awaiting replay", True), ("Other proposals for review", False)):
+            st.markdown(f"#### {title}")
+            for item in run["proposals"]:
+                if (item["decision"]["status"] == "VERIFIED") == verified:
+                    st.json(item["claim"])
+                    st.write(", ".join(item.get("origins", [])))
+                    show_decision(item["decision"])
+        st.markdown("#### Unverified investigative leads")
+        if run.get("scope") and run["scope"]["operation"]=="LEADS":
+            frozen = st.session_state["gated_snapshot"]
+            anchors = [e["event_id"] for e in frozen["snapshot"]]
+            if anchors:
+                anchor = st.selectbox("Related records anchor",anchors)
+                st.dataframe(related_records(frozen,anchor,window)["references"],hide_index=True)
+        for index, lead in enumerate(run["patterns"]["leads"], 1):
+            with st.expander(f"{lead['kind']} · lead {index}"):
+                st.dataframe(lead["references"], hide_index=True)
+                for finding in lead["atomic_findings"]:
+                    show_decision(finding["decision"])
+        if run.get("rejected"):
+            with st.expander("Rejected proposals"):
+                st.json(run["rejected"])
+        if run.get("limited"):
+            st.warning("Candidate budget reached. Discovery may be incomplete.")
+        st.json(run["omission_check"])
+        st.download_button("Download investigation audit JSON", json.dumps(run, indent=2),
+                           file_name=f"{case_id}_investigation.json", mime="application/json")
+        can_sign = any(item["decision"]["status"] == "VERIFIED" for item in
+                       run["proposals"] + [item for lead in run["patterns"]["leads"]
+                                           for item in lead["atomic_findings"]])
+        retry_signing = st.button("Retry proof export", disabled=not can_sign)
+        if can_sign and (investigated_now or retry_signing):
+            try:
+                view=st.session_state["gated_snapshot"]
+                st.session_state["gated_receipts"]=custody_value(
+                    "PROOF_EXPORT",[e["source_evidence_id"] for e in view["snapshot"]],
+                    lambda:export_findings(foundation,view,run,REPORTS_DIR,signing_key()),
+                    "proof batch created",
+                    lambda receipts:json.dumps([hashlib.sha256(Path(r["path"]).read_bytes()).hexdigest()
+                                               for r in receipts]).encode())
+            except Exception as exc:
+                st.error(f"Export unavailable: {exc}")
+        receipts = st.session_state.get("gated_receipts", [])
+        if receipts:
+            locally_verified, rejected = verified_findings(foundation,case_id,receipts)
+            st.write(f"Replay-backed findings: {len(locally_verified)} | Rejected or stale: {rejected}")
+            valid_digests = {item["digest"] for item in locally_verified}
+        else:
+            valid_digests = set()
+        for index, receipt in enumerate((r for r in receipts if r["digest"] in valid_digests), 1):
+            path = Path(receipt["path"])
+            if path.is_file():
+                st.code(receipt["digest"])
+                st.download_button(f"Download proof {index}", path.read_bytes(),
+                                   file_name=path.name, key=f"gated-proof-{index}")
+
 
 
 # --------------------------------------------------
 # TAB 7: PROOF GENERATION & REPLAY
 # --------------------------------------------------
 
-with tab_proof:
-    st.subheader("Proof Generation & Replay")
+def current_composite(receipt):
+    from ai_assistant.gated import capture
+    from reports.bound_proof import canonical,digest
+    from reports.compositional import replay_isolated
+    if not receipt or receipt["case"]!=case_id:
+        raise ValueError("No graph proof for this case")
+    fresh=capture(foundation,case_id,bounded=True)
+    if digest(canonical(fresh["snapshot"]))!=receipt["snapshot"] or fresh["legacy_count"]!=receipt["legacy_count"]:
+        raise ValueError("Graph proof snapshot is stale")
+    result=replay_isolated(receipt["path"],bytes.fromhex(receipt["key"]),receipt["digest"])
+    return result
 
-    st.write(
-        "Generate a reproducible proof record for an investigation "
-        "claim and replay it to verify its integrity."
-    )
 
-    proof_claim_type = st.selectbox(
-        "Select claim type",
-        ["UPI Transfer", "Phone Call", "Event Chronology"],
-        key="proof_claim_type",
-    )
-
-    proof_claim = None
-
-    if proof_claim_type == "UPI Transfer":
-        st.markdown("#### Transfer claim")
-
-        proof_sender = st.text_input(
-            "Sender UPI ID",
-            value="person_a@upi",
-            key="proof_sender",
-        )
-
-        proof_receiver = st.text_input(
-            "Receiver UPI ID",
-            value="account_x@upi",
-            key="proof_receiver",
-        )
-
-        proof_amount = st.number_input(
-            "Transfer amount (₹)",
-            min_value=0.01,
-            value=20000.0,
-            step=500.0,
-            key="proof_amount",
-        )
-
-        proof_claim = {
-            "type": "TRANSFER",
-            "sender": proof_sender,
-            "receiver": proof_receiver,
-            "amount": proof_amount,
-        }
-
-    elif proof_claim_type == "Phone Call":
-        st.markdown("#### Phone call claim")
-
-        proof_party_a = st.text_input(
-            "First phone number",
-            value="+919800000001",
-            key="proof_party_a",
-        )
-
-        proof_party_b = st.text_input(
-            "Second phone number",
-            value="+919800000002",
-            key="proof_party_b",
-        )
-
-        proof_claim = {
-            "type": "CALL",
-            "party_a": proof_party_a,
-            "party_b": proof_party_b,
-        }
-
-    elif proof_claim_type == "Event Chronology":
-        st.markdown("#### Event chronology claim")
-
-        proof_events = get_events(EVENT_DB_PATH, case_id)
-
-        if len(proof_events) < 2:
-            st.warning(
-                "At least two events are required for chronology verification."
-            )
-        else:
-            proof_event_options = {
-                (
-                    f"{event['event_id']} | "
-                    f"{event['event_time_utc']} | "
-                    f"{event['source_type']} | "
-                    f"{event['event_type']}"
-                ): event["event_id"]
-                for event in proof_events
-            }
-
-            proof_labels = list(proof_event_options.keys())
-
-            proof_first = st.selectbox(
-                "Event that should happen first",
-                proof_labels,
-                key="proof_first_event",
-            )
-
-            proof_second = st.selectbox(
-                "Event that should happen second",
-                proof_labels,
-                index=1,
-                key="proof_second_event",
-            )
-
-            proof_claim = {
-                "type": "EVENT_ORDER",
-                "first_event_id": proof_event_options[proof_first],
-                "second_event_id": proof_event_options[proof_second],
-            }
-
-    st.divider()
-
-    if st.button(
-        "Generate Proof",
-        type="primary",
-        disabled=not case_id or proof_claim is None,
-        key="generate_proof",
-    ):
-        try:
-            proof, proof_path = create_proof(
-                EVENT_DB_PATH,
-                REPORTS_DIR,
-                case_id,
-                proof_claim,
-            )
-
-            st.session_state["proof_path"] = str(proof_path)
-
-            st.success("Proof record generated successfully.")
-
-            st.write("Proof ID:", proof["proof_id"])
-            st.write("Claim verdict:", proof["result"]["status"])
-
-            st.markdown("**Proof SHA-256**")
-            st.code(proof["proof_sha256"])
-
-            st.markdown("**Event snapshot SHA-256**")
-            st.code(proof["event_snapshot_sha256"])
-
-            st.download_button(
-                "Download proof JSON",
-                data=proof_path.read_text(encoding="utf-8"),
-                file_name=proof_path.name,
-                mime="application/json",
-                key="download_proof",
-            )
-
-        except Exception as exc:
-            st.error(f"Proof generation failed: {exc}")
-
-    st.divider()
-    st.subheader("Replay generated proof")
-
-    saved_proof_path = st.session_state.get("proof_path")
-
-    if saved_proof_path:
-        st.write(f"Selected proof: `{Path(saved_proof_path).name}`")
-
-        if st.button("Replay Proof", key="replay_proof"):
-            try:
-                replay_result = replay_proof(
-                    EVENT_DB_PATH,
-                    saved_proof_path,
-                )
-
-                st.markdown("### Replay verification results")
-
-                checks = {
-                    "Proof integrity": replay_result["proof_integrity"],
-                    "Event data unchanged": replay_result["event_data_unchanged"],
-                    "Same verdict": replay_result["same_verdict"],
-                    "Same supporting events": replay_result["same_supporting_events"],
-                }
-
-                for check_name, passed in checks.items():
-                    if passed:
-                        st.success(f"{check_name}: PASSED")
-                    else:
-                        st.error(f"{check_name}: FAILED")
-
-                st.write(
-                    "Original verdict:",
-                    replay_result["original_verdict"],
-                )
-
-                st.write(
-                    "Replay verdict:",
-                    replay_result["replay_verdict"],
-                )
-
-                st.markdown("**Stored event snapshot hash**")
-                st.code(replay_result["stored_event_snapshot_sha256"])
-
-                st.markdown("**Current event snapshot hash**")
-                st.code(replay_result["current_event_snapshot_sha256"])
-
-                if replay_result["replay_matches"]:
-                    st.success(
-                        "REPLAY MATCHES — all verification checks passed."
-                    )
-                else:
-                    st.error(
-                        "REPLAY MISMATCH — one or more checks failed."
-                    )
-
-            except Exception as exc:
-                st.error(f"Proof replay failed: {exc}")
-
+def composite_panel():
+    from reports.bound_proof import unique_object
+    from reports.compositional import manifest as graph_manifest
+    kind=st.selectbox("Composite claim family",["EVENT_SEQUENCE","TEMPORAL_CORRELATION","TRANSACTION_PATH","COMPOSITE_CLAIM"])
+    if kind in {"EVENT_SEQUENCE","TEMPORAL_CORRELATION"}:
+        events={e["event_id"]:e for e in get_events(EVENT_DB_PATH,case_id,max_events=2000)}
+        ids=st.multiselect("Exact events in selection order",list(events),
+                           format_func=lambda k:f"{events[k]['event_time_utc']} | {events[k]['event_type']} | {k}",
+                           max_selections=2 if kind=="TEMPORAL_CORRELATION" else 8)
+        text=None
+        skew=st.number_input("Composite clock uncertainty (ms)",min_value=0,max_value=86400000,step=1)
+        limit=st.number_input("Inclusive correlation duration (ms)",min_value=0,max_value=86400000,step=1) if kind=="TEMPORAL_CORRELATION" else None
     else:
-        st.info("Generate a proof first. Then you can replay it here.")
+        st.caption("Enter a JSON array of exact successful TRANSFER claims for a path, or typed child claims for a conjunction. Select event IDs from the timeline.")
+        text=st.text_area("Typed child claims JSON",value="[]",max_chars=32768)
+    confirmed=st.checkbox("I confirm the exact compositional claim")
+    if st.button("Verify and sign graph",disabled=not confirmed):
+        st.session_state.pop("composite_receipt",None)
+        if text is None:
+            claim=dict(type=kind,event_ids=ids,clock_uncertainty_ms=skew)
+            if limit is not None:
+                claim["within_ms"]=limit
+        else:
+            claim={"type":kind,"transfers" if kind=="TRANSACTION_PATH" else "children":
+                   json.loads(text,object_pairs_hook=unique_object)}
+        bundle=graph_manifest(foundation,case_id,claim)
+        REPORTS_DIR.mkdir(parents=True,exist_ok=True)
+        path=REPORTS_DIR/f"{uuid.uuid4()}.ptbundle"
+        key=signing_key()
+        fingerprint=custody_value("PROOF_EXPORT",[s["registration"]["evidence_id"] for s in bundle["sources"]],
+                                   lambda:export_bundle(path,bundle,key),"graph exported",lambda _:path.read_bytes())
+        st.session_state["composite_receipt"]=dict(case=case_id,path=str(path),digest=fingerprint,
+            key=key.public_key().public_bytes_raw().hex(),snapshot=bundle["snapshot_sha256"],legacy_count=bundle["legacy_count"])
+    receipt=st.session_state.get("composite_receipt")
+    if receipt and receipt["case"]==case_id:
+        if st.button("Independently replay graph"):
+            result=current_composite(receipt)
+            st.write("Graph replay: "+result["nodes"][result["root"]]["status"])
+            st.json(result)
+        st.code(receipt["digest"])
+        st.download_button("Download graph proof",Path(receipt["path"]).read_bytes(),file_name="graph.ptbundle")
+
+
+with tab_proof:
+    with st.expander("Compositional verification"):
+        try:
+            composite_panel()
+        except (ValueError,OSError,KeyError,TypeError,RecursionError) as exc:
+            st.error(f"Graph unavailable: {exc}")
+    st.subheader("Independent proof bundle")
+    st.caption("Bundles contain the original evidence for all completed case ingestions.")
+    proof_claim = claim_form("proof")
+    if st.button("Generate signed bundle", disabled=proof_claim is None):
+        try:
+            result, manifest = freeze(foundation, case_id, proof_claim)
+            show_decision(result)
+            if manifest is not None:
+                REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+                path = REPORTS_DIR / f"{uuid.uuid4()}.ptbundle"
+                key = signing_key()
+                fingerprint=custody_value("PROOF_EXPORT",[e["source_evidence_id"] for e in manifest["snapshot"]],
+                    lambda:export_bundle(path,manifest,key),"created",lambda _:path.read_bytes())
+                st.session_state["manual_receipt"] = dict(path=str(path), digest=fingerprint,
+                    key=key.public_key().public_bytes_raw().hex())
+                st.session_state["proof_path"] = (str(path), fingerprint)
+        except Exception as exc:
+            st.error(f"Bundle generation failed: {exc}")
+    saved_bundle = st.session_state.get("proof_path")
+    if isinstance(saved_bundle, tuple):
+        path, fingerprint = saved_bundle
+        st.caption("Manifest SHA-256 for separate trusted delivery")
+        st.code(fingerprint)
+        st.download_button("Download signed bundle", Path(path).read_bytes(),
+                           file_name=Path(path).name, mime="application/json")
+    with st.expander("Legacy proof replay · local snapshot assurance"):
+        local_proofs = []
+        for path in sorted(REPORTS_DIR.glob("*.json")):
+            try:
+                if json.loads(path.read_text(encoding="utf-8")).get("case_id") == case_id:
+                    local_proofs.append(path)
+            except (OSError, ValueError, AttributeError):
+                continue
+        legacy = st.selectbox("Legacy proof", local_proofs, format_func=lambda p: p.name,
+                              key=f"legacy-{case_id}")
+        if st.button("Replay against current local DB", disabled=legacy is None):
+            try:
+                st.json(replay_proof(EVENT_DB_PATH, legacy, case_id))
+            except (OSError, ValueError, KeyError) as exc:
+                st.error(f"Legacy replay failed: {exc}")
 
 # --------------------------------------------------
 # TAB 8: INVESTIGATION REPORT
@@ -1081,12 +892,12 @@ with tab_report:
         key="report_title",
     )
 
-    if st.button(
-        "Generate Investigation Report",
-        type="primary",
-        disabled=not case_id,
-        key="generate_case_report",
-    ):
+    reviewer_notes = st.text_area("Reviewer notes", key=f"report-notes-{case_id}")
+    if st.button("Generate Investigation Report", type="primary"):
+        st.session_state["show_case_report"] = True
+
+    report_text = None
+    if st.session_state.get("show_case_report"):
         try:
             # Retrieve case data
             evidence_rows = list_evidence(DB_PATH, case_id)
@@ -1100,10 +911,10 @@ with tab_report:
 
             # Start report
             report_lines = [
-                f"# {report_title}",
+                f"# {literal(report_title)}",
                 "",
                 f"**Case ID:** {case_id}",
-                f"**Examiner:** {report_examiner}",
+                f"**Examiner:** {literal(report_examiner)}",
                 f"**Report generated (UTC):** "
                 f"{datetime.now(timezone.utc).isoformat()}",
                 "",
@@ -1121,12 +932,12 @@ with tab_report:
             if evidence_rows:
                 for item in evidence_rows:
                     report_lines.extend([
-                        f"### {item['filename']}",
+                        f"### {literal(item['filename'])}",
                         f"- Evidence ID: {item['evidence_id']}",
                         f"- SHA-256: {item['sha256']}",
-                        f"- Received by: {item['received_by']}",
+                        f"- Received by: {literal(item['received_by'])}",
                         f"- Received at (UTC): {item['received_at_utc']}",
-                        f"- Description: {item['description']}",
+                        f"- Description: {literal(item['description'])}",
                         "",
                     ])
             else:
@@ -1143,7 +954,7 @@ with tab_report:
 
             if source_counts:
                 for source, count in sorted(source_counts.items()):
-                    report_lines.append(f"- {source}: {count}")
+                    report_lines.append(f"- {literal(source)}: {count}")
             else:
                 report_lines.append("No timeline events found.")
 
@@ -1155,115 +966,74 @@ with tab_report:
 
             for event in case_events:
                 report_lines.extend([
-                    f"#### Event ID: {event['event_id']}",
-                    f"- Time (UTC): {event['event_time_utc']}",
-                    f"- Source: {event['source_type']}",
-                    f"- Event type: {event['event_type']}",
-                    f"- Actor: {event['actor']}",
-                    f"- Target: {event['target']}",
-                    f"- Amount: {event['amount']}",
-                    f"- Message: {event['message']}",
-                    f"- Source evidence ID: {event['source_evidence_id']}",
+                    f"#### Event ID: {literal(event['event_id'])}",
+                    f"- Time (UTC): {literal(event['event_time_utc'])}",
+                    f"- Source: {literal(event['source_type'])}",
+                    f"- Event type: {literal(event['event_type'])}",
+                    f"- Actor: {literal(event['actor'])}",
+                    f"- Target: {literal(event['target'])}",
+                    f"- Amount: {literal(event['amount'])}",
+                    f"- Message: {literal(event['message'])}",
+                    f"- Source evidence ID: {literal(event['source_evidence_id'])}",
                     "",
                 ])
 
-            # Include saved proof records for this case
-            report_lines.extend([
-                "## 4. Generated Proof Records",
-                "",
-            ])
+            receipts = list(st.session_state.get("gated_receipts", []))
+            if st.session_state.get("manual_receipt"):
+                receipts.append(st.session_state["manual_receipt"])
+            def render_report():
+                sections = report_sections(foundation, case_id, receipts, run_for_report, reviewer_notes)
+                receipt=st.session_state.get("composite_receipt")
+                if receipt and receipt["case"]==case_id:
+                    try:
+                        replayed=current_composite(receipt)
+                        node=replayed["nodes"][replayed["root"]]
+                        if node["status"]=="VERIFIED":
+                            sections.extend(["## Replay-backed compositional finding","",
+                                             f"- Claim: {literal(json.dumps(node['claim'],sort_keys=True))}",
+                                             f"- Manifest SHA-256: {receipt['digest']}",""])
+                    except (OSError,ValueError,KeyError):
+                        pass
+                return "\\n".join([*report_lines, *sections,
+                    "## Scope and limitations", "",
+                    "Findings describe records under the verification rules and are scoped to the "
+                    "snapshot checked when this report was rendered. Evidence authenticity and "
+                    "legal admissibility require separate review."])
 
-            proof_files = sorted(REPORTS_DIR.glob("*.json")) if REPORTS_DIR.exists() else []
-            case_proof_count = 0
-
-            for proof_file in proof_files:
-                try:
-                    proof = json.loads(
-                        proof_file.read_text(encoding="utf-8")
-                    )
-
-                    if proof.get("case_id") != case_id:
-                        continue
-
-                    case_proof_count += 1
-                    result = proof.get("result", {})
-
-                    report_lines.extend([
-                        f"### Proof {case_proof_count}",
-                        f"- Proof ID: {proof.get('proof_id')}",
-                        f"- Created at (UTC): {proof.get('created_at_utc')}",
-                        f"- Claim: `{json.dumps(proof.get('claim', {}), ensure_ascii=False)}`",
-                        f"- Verdict: {result.get('status', 'Unknown')}",
-                        f"- Proof SHA-256: {proof.get('proof_sha256')}",
-                        f"- Event snapshot SHA-256: {proof.get('event_snapshot_sha256')}",
-                        "- Supporting event IDs:",
-                    ])
-
-                    for supporting_event in result.get("supporting_events", []):
-                        report_lines.append(
-                            f"  - {supporting_event.get('event_id', 'Unknown')}"
-                        )
-
-                    report_lines.append("")
-
-                except (OSError, json.JSONDecodeError) as proof_error:
-                    report_lines.append(
-                        f"- Could not read {proof_file.name}: {proof_error}"
-                    )
-
-            if case_proof_count == 0:
-                report_lines.append("No saved proof records found for this case.\n")
-
-            report_lines.extend([
-                "## 5. Scope and Limitations",
-                "",
-                "- This report is generated from records currently stored in ProofTrail.",
-                "- A matching record supports a claim within the available dataset; "
-                "it does not independently establish that a real-world event occurred.",
-                "- SHA-256 integrity checks do not establish evidence authenticity "
-                "or legal admissibility.",
-                "- AI-generated summaries, if produced separately, require "
-                "independent examiner review.",
-                "",
-                "## 6. End of Report",
-                "",
-                "Generated by ProofTrail — AI-assisted digital forensics MVP.",
-            ])
-
-            report_text = "\n".join(report_lines)
-
-            st.session_state["case_report_text"] = report_text
-
-            st.success("Investigation report generated successfully.")
+            run_for_report = st.session_state.get("gated_run")
+            report_text=custody_value("REVIEW",[e["source_evidence_id"] for e in case_events],
+                                      render_report,"report prepared",lambda text:text.encode())
 
             st.metric("Evidence items", len(evidence_rows))
             st.metric("Timeline events", len(case_events))
-            st.metric("Saved proof records", case_proof_count)
 
         except Exception as exc:
             st.error(f"Report generation failed: {exc}")
 
     # Show and download generated report
-    if st.session_state.get("case_report_text"):
+    if report_text:
         st.divider()
         st.subheader("Generated Report Preview")
 
-        st.markdown(st.session_state["case_report_text"])
+        st.markdown(report_text)
+
+        def export_reviewed_report(pdf=False):
+            def render():
+                text=render_report()
+                return create_pdf_report(text) if pdf else text.encode("utf8")
+            return custody_value("REPORT_EXPORT",[e["source_evidence_id"] for e in case_events],
+                                 render,"PDF prepared" if pdf else "Markdown prepared",lambda data:data)
 
         st.download_button(
             "Download Investigation Report",
-            data=st.session_state["case_report_text"],
+            data=export_reviewed_report,
             file_name=f"{case_id}_investigation_report.md",
             mime="text/markdown",
             key="download_case_report",
         )
-        pdf_data = create_pdf_report(
-            st.session_state["case_report_text"]
-        )
-
         st.download_button(
             "Download Investigation Report (PDF)",
-            data=pdf_data,
+            data=lambda: export_reviewed_report(True),
             file_name=f"{case_id}_investigation_report.pdf",
             mime="application/pdf",
             key="download_case_report_pdf",
@@ -1289,6 +1059,30 @@ with tab_graph:
                 case_id,
             )
 
+            with st.expander("Cross-source identifier associations"):
+                from graphs.associations import associations
+                if st.button("Examine cross-source identifiers"):
+                    view=capture(foundation,case_id)
+                    options=custody_value("EXAMINE",[e["source_evidence_id"] for e in view["snapshot"]],
+                                          lambda:associations(view),"association review",
+                                          lambda result:json.dumps(result,sort_keys=True).encode())
+                    st.session_state["association-view"]=(case_id,options,view)
+                cached=st.session_state.get("association-view")
+                if cached and cached[0]==case_id and cached[1]:
+                    selected=st.selectbox("Candidate literal",cached[1],format_func=lambda r:r["identifier"])
+                    st.json(selected)
+                    reason=st.text_input("Examiner rationale for associating these observations")
+                    if st.button("Attest examiner association",disabled=not reason.strip()):
+                        from ai_assistant.gated import snapshot_id
+                        if snapshot_id(capture(foundation,case_id))!=snapshot_id(cached[2]):
+                            st.warning("Snapshot changed; examine associations again.")
+                        else:
+                            record=dict(selected,state="examiner-confirmed",reason=reason,snapshot=snapshot_id(cached[2]))
+                            payload=json.dumps(record,sort_keys=True).encode()
+                            _,receipt=custody_work("REVIEW",[e["evidence_id"] for e in selected["references"]],
+                                lambda:(record,"association reviewed",payload))
+                            st.download_button("Save association and custody receipt",
+                                json.dumps(dict(record=record,block=receipt)),file_name="association-review.json")
             node_count = relationship_graph.number_of_nodes()
             edge_count = relationship_graph.number_of_edges()
 
@@ -1304,7 +1098,15 @@ with tab_graph:
             else:
                 with tempfile.TemporaryDirectory() as temp_dir:
                     graph_path = Path(temp_dir) / "relationship_graph.html"
-                    generate_graph_html(relationship_graph, graph_path)
+                    graph_run = st.session_state.get("gated_run", {})
+                    leads = graph_run.get("patterns", {}).get("leads", [])
+                    selected_lead = st.selectbox("Highlight investigation lead", [None, *range(len(leads))],
+                        key=f"graph-lead-{case_id}-{len(leads)}",
+                        format_func=lambda idx: "None" if idx is None else f"{idx + 1}. {leads[idx]['kind']}")
+                    highlighted = {ref["event_id"] for ref in leads[selected_lead]["references"]} if selected_lead is not None else ()
+                    if selected_lead is not None:
+                        st.dataframe(leads[selected_lead]["references"],hide_index=True)
+                    generate_graph_html(relationship_graph, graph_path, highlighted)
                     graph_html = graph_path.read_text(encoding="utf-8")
                 st.markdown(
                     """
