@@ -13,7 +13,8 @@ from pathlib import Path
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from ingestors.budgets import EVENT_ALLOWANCE, EVENT_COUNT, STANDARD_EVENT_COUNT, check_sources
+from ingestors.budgets import (EVENT_ALLOWANCE, EVENT_COUNT, SNAPSHOT_EVENT_COUNT,
+                               STANDARD_EVENT_COUNT, check_sources)
 from ingestors.event_store import get_events
 from vault.registration import VERSION, derive_events, publish
 from verify.typed_claims import POLICY, RULES, case_uuid, decision, input_error, verify
@@ -95,7 +96,9 @@ def rebuild(case, sources, *, bounded=False):
         if len(data) != m["size_bytes"] or digest(data) != m["sha256"]:
             raise ValueError("Evidence digest mismatch")
         event_limit = EVENT_COUNT if item["recipe"].get("source_type") == "ZEEK_CONN" else STANDARD_EVENT_COUNT
-        token=EVENT_ALLOWANCE.set(event_limit-len(events) if bounded else None)
+        # This is a per-source parser allowance.  Subtracting prior case
+        # events made a second valid Zeek acquisition fail before replay.
+        token=EVENT_ALLOWANCE.set(event_limit if bounded else None)
         try:
             events.extend(derive_events(data,m,item["recipe"]))
         finally:
@@ -113,7 +116,8 @@ def freeze(foundation, case, claim, *, bounded=False):
     except ValueError:
         return decision(claim["type"], "INVALID", "UNKNOWN_CASE"), None
     try:
-        rows = get_events(foundation.events, case,max_events=EVENT_COUNT if bounded else None)
+        rows = get_events(foundation.events, case,
+                          max_events=SNAPSHOT_EVENT_COUNT if bounded else None)
         sources = []
         decoded=encoded=0
         for op in sorted(ops, key=lambda row: row["id"]):

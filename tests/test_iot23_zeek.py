@@ -5,6 +5,8 @@ from pathlib import Path
 
 from ai_assistant.profiling import profile
 from graphs.relationship_graph import build_relationship_graph, generate_graph_html
+from reports.bound_proof import rebuild
+import base64
 from ingestors.native import derive_native, parse
 from reports.bound_proof import digest
 from ingestors.event_store import init_event_db, save_events
@@ -91,3 +93,20 @@ def test_real_iot23_capture_replays_full_snapshot(tmp_path):
     snapshot = capture(foundation, case, bounded=True)
     assert len(snapshot["snapshot"]) == 10403
     assert time.perf_counter() - started < 10
+
+
+def test_two_large_zeek_acquisitions_remain_within_bounded_case_snapshot(tmp_path):
+    data = DATASET.read_bytes()
+    case = create_case(tmp_path / "prooftrail.sqlite3", "Two IoT-23 acquisitions")
+    sources = []
+    for suffix in ("A", "B"):
+        evidence = "EV-" + suffix * 32
+        manifest = {"case_id": case, "evidence_id": evidence, "filename": DATASET.name,
+                    "sha256": digest(data), "size_bytes": len(data),
+                    "action": "EVIDENCE_REGISTERED"}
+        sources.append({"registration": manifest,
+                        "recipe": {"parser": "zeek-conn-v2", "source_type": "ZEEK_CONN",
+                                   "timezone": None, "options": {}},
+                        "bytes_base64": base64.b64encode(data).decode()})
+    events = rebuild(case, sources, bounded=True)
+    assert len(events) == 20806
