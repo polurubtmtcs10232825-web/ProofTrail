@@ -14,6 +14,7 @@ from ai_assistant.local_model import generate, ModelResponse
 from ai_assistant.providers import parse_json_output
 from ai_assistant.patterns import discover, transfer_paths
 from reports.bound_proof import canonical, digest, unique_object
+from ingestors.budgets import SNAPSHOT_EVENT_COUNT
 from reports.compositional import assemble, graph
 from verify.typed_claims import bounds, details, instant, observation as identity_values, underlying, validate
 
@@ -144,7 +145,7 @@ def search(snapshot, question, plan=None, semantic_ids=(), *, budget=PACKET_LIMI
     """Rank all bounded case records; model guidance changes ranking, never case membership."""
     plan=plan or {}
     events=snapshot["snapshot"]
-    if len(events)>20_000 or any(e["case_id"]!=snapshot["case_id"] or not e.get("provenance") for e in events):
+    if len(events) > SNAPSHOT_EVENT_COUNT or any(e["case_id"]!=snapshot["case_id"] or not e.get("provenance") for e in events):
         raise ValueError("Unusable investigation snapshot")
     if len({e["event_id"] for e in events})!=len(events):
         raise ValueError("Duplicate observation identity")
@@ -415,6 +416,7 @@ def investigate(snapshot, question, *, history=(), transport=generate, provider=
     failures, rejected, trace = [], [], []
     supplied, successful = set(), set()
     call_count = 0
+    timings = {"retrieval_seconds": 0.0, "model_seconds": 0.0}
     exceptions = (ValueError, OSError, http.client.HTTPException, subprocess.SubprocessError, TypeError, RecursionError)
 
     def ask(stage, system, doc, generation, fields, output_format="json"):
@@ -428,7 +430,7 @@ def investigate(snapshot, question, *, history=(), transport=generate, provider=
         call_count += 1
         payload = dict(model=model_config.OLLAMA_MODEL, system=system, prompt=prompt, format=output_format,
                        stream=False, options=dict(temperature=0, seed=42, num_predict=generation,
-                                                  num_ctx=limits.context))
+                                                  num_ctx=limits.context), keep_alive="10m")
         started_call = monotonic()
         exchange = dict(stage=stage, request=payload)
         trace.append(exchange)
@@ -461,7 +463,9 @@ def investigate(snapshot, question, *, history=(), transport=generate, provider=
             exchange["failure"] = str(exc)
             raise
         finally:
-            exchange["seconds"] = round(monotonic() - started_call, 3)
+            elapsed = monotonic() - started_call
+            exchange["seconds"] = round(elapsed, 3)
+            timings["model_seconds"] += elapsed
 
     plan = {}
     planning_ok = False
@@ -494,8 +498,10 @@ def investigate(snapshot, question, *, history=(), transport=generate, provider=
             failures.append(f"Optional semantic search unavailable: {exc}")
     seed_ids = {event_id for entry in history_context for event_id in entry["cited"]}
     capacity = min(limits.records, limits.per_packet * limits.packets)
+    retrieval_started = monotonic()
     aliases = search(snapshot, question, plan, semantic_ids, budget=capacity if model_available else min(capacity, 18),
                      seed_ids=seed_ids)
+    timings["retrieval_seconds"] += monotonic() - retrieval_started
     id_to_alias = {row["event_id"]: alias for alias, row in aliases.items()}
     chosen_events = [event for event in snapshot["snapshot"] if event["event_id"] in id_to_alias]
     deterministic = [dict(kind=p["kind"],refs=[id_to_alias[r["event_id"]] for r in p["references"]])
@@ -646,7 +652,8 @@ def investigate(snapshot, question, *, history=(), transport=generate, provider=
                     truncated_fields={a:r["truncated_fields"] for a,r in records.items() if r["truncated_fields"]},
                     flagged_fields={a:r["flagged_fields"] for a,r in records.items() if r["flagged_fields"]},
                     requested_profiles_not_supplied=requested_missing),
-                seconds=round(monotonic()-started,3))
+                seconds=round(monotonic()-started,3),
+                timings={key: round(value, 3) for key, value in timings.items()})
 
     return reconcile_narrative(result)
 

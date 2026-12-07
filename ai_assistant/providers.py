@@ -72,7 +72,8 @@ class OllamaProvider(ModelProvider):
     def generate(self, prompt, *, system="", budget=GenerationBudget(), schema=None):
         payload = {"model": self.identity.model, "system": system, "prompt": prompt,
                    "stream": False, "options": {"temperature": 0, "seed": 42,
-                   "num_predict": budget.max_tokens, "num_ctx": budget.context_tokens}}
+                   "num_predict": budget.max_tokens, "num_ctx": budget.context_tokens},
+                   "keep_alive": "10m"}
         if schema is not None:
             payload["format"] = schema
         started = monotonic()

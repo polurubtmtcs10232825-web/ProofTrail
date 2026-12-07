@@ -75,9 +75,15 @@ def workspace(foundation, case, reports, signing_key, custody_value, pdf_rendere
                             and previous.get("inventory") == inventory_stamp)
                 history = [*previous.get("history_context", []),
                            followup_entry(previous, st.session_state.get(key+"-receipts", []))] if matching else []
-                mlx = MLXProvider(os.environ.get("PROOFTRAIL_MLX_MODEL", "Qwen/Qwen3-1.7B"),
-                    adapter=os.environ.get("PROOFTRAIL_MLX_ADAPTER") or None,
-                    executable=os.environ.get("PROOFTRAIL_MLX_PYTHON", str(Path(__file__).resolve().parent/".mlx-venv/bin/python")))
+                mlx = None
+                if mode in {"ProofTrail-FM (experimental)", "Compare both"}:
+                    provider_key = "prooftrail-mlx-provider-" + os.environ.get("PROOFTRAIL_MLX_MODEL", "Qwen/Qwen3-1.7B")
+                    mlx = st.session_state.get(provider_key)
+                    if mlx is None:
+                        mlx = MLXProvider(os.environ.get("PROOFTRAIL_MLX_MODEL", "Qwen/Qwen3-1.7B"),
+                            adapter=os.environ.get("PROOFTRAIL_MLX_ADAPTER") or None,
+                            executable=os.environ.get("PROOFTRAIL_MLX_PYTHON", str(Path(__file__).resolve().parent/".mlx-venv/bin/python")))
+                        st.session_state[provider_key] = mlx
                 runs=[]
                 limits = (ExaminationLimits(packets=1, per_packet=8, records=18, calls=1,
                                             context=6000, generation=650, seconds=45,
@@ -130,6 +136,7 @@ def workspace(foundation, case, reports, signing_key, custody_value, pdf_rendere
             st.warning(item)
     st.subheader("Analysis and coverage")
     coverage = result["coverage"]
+    st.caption(f"Elapsed {result.get('seconds', 0):.2f}s · model calls {coverage.get('calls', 0)} · model time {result.get('timings', {}).get('model_seconds', 0):.2f}s")
     columns = st.columns(4)
     columns[0].metric("Case records", coverage["total"])
     columns[1].metric("Searched", coverage["searched"])

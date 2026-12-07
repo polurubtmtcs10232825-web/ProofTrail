@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ai_assistant.gated import capture
 from ai_assistant.investigator import (ExaminationLimits, build_proof, followup_entry, fresh,
-                                       investigate, packet_record, translate)
+                                       investigate, packet_record, search, translate)
 from ai_assistant.local_model import ModelResponse
 from benchmark.investigator_dev import DRILLS, trial
 from case_registry import create_case
@@ -155,6 +155,20 @@ def test_large_inventory_model_packet_stays_bounded(source_case):
     assert result["coverage"]["retrieved"]==18
     assert result["coverage"]["omitted"]==62
     assert not result["synthesis_ok"]
+
+
+def test_search_accepts_bounded_large_forensic_snapshot():
+    events = [dict(event_id=f"{i:064x}", case_id="case", source_type="ZEEK_CONN",
+                   event_type="NETWORK_CONNECTION", actor="192.0.2.1", target="198.51.100.1",
+                   event_time_utc="2025-01-01T00:00:00Z", original_timestamp="1.0",
+                   source_row=i, source_filename="conn.log", source_evidence_id="EV-" + "A" * 32,
+                   message="network connection",
+                   details_json=json.dumps({"proto": "tcp", "id.resp_p": 443}),
+                   provenance={"sha256": "a" * 64, "logical_record": i, "locator": {},
+                               "timestamp_precision": "fraction-1", "parser": "zeek-conn-v2"})
+              for i in range(20001)]
+    snapshot = {"case_id": "case", "snapshot": events, "legacy_count": 0}
+    assert len(search(snapshot, "network connection", budget=18)) == 18
 
 
 def complete_response(ref, text="A source record was examined."):
