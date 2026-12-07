@@ -23,6 +23,10 @@ from datetime import datetime, timezone
 from reports.proof_engine import export_bundle, freeze, replay_proof
 
 from graphs.relationship_graph import build_relationship_graph, generate_graph_html
+from reports.fsl_examination import (STATUS as FSL_STATUS, build_report as build_fsl_report,
+                                     render_docx as render_fsl_docx, render_json as render_fsl_json,
+                                     render_markdown as render_fsl_markdown,
+                                     render_pdf as render_fsl_pdf, manifest as fsl_manifest)
 
 import streamlit.components.v1 as components
 
@@ -252,7 +256,7 @@ with st.sidebar:
                            format_func=lambda key: f"{cases[key]} ({key})")
     if st.session_state.get("active_case") != case_id:
         st.session_state.pop("proof_path", None)
-        for key in ("show_case_report", "gated_run", "gated_receipts", "manual_receipt", "gated_snapshot"):
+        for key in ("show_case_report", "gated_run", "gated_receipts", "manual_receipt", "gated_snapshot", "fsl_report", "fsl_manifest"):
             st.session_state.pop(key, None)
         st.session_state["active_case"] = case_id
     st.caption("Use fictional evidence while developing.")
@@ -263,7 +267,7 @@ with st.sidebar:
         clear_sensitive_state(st.session_state)
         st.session_state.pop("authenticated", None)
         st.rerun()
-tab_upload, tab_evidence, tab_timeline, tab_investigator, tab_claims, tab_graph = st.tabs(
+tab_upload, tab_evidence, tab_timeline, tab_investigator, tab_claims, tab_graph, tab_fsl = st.tabs(
     [
         "Upload Evidence",
         "Evidence Register & Hash Value Integrity",
@@ -271,6 +275,7 @@ tab_upload, tab_evidence, tab_timeline, tab_investigator, tab_claims, tab_graph 
         "AI Investigation Bot",
         "Claim Verifier",
         "Relationship Graph",
+        "FSL Examination Report",
     ]
 )
 
@@ -1277,3 +1282,99 @@ with tab_graph:
 
         except Exception as exc:
             st.error(f"Could not generate relationship graph: {exc}")
+
+# --------------------------------------------------
+# MODULE 7: FSL EXAMINATION REPORT
+# --------------------------------------------------
+
+with tab_fsl:
+    st.subheader("FSL Examination Report")
+    st.caption("ProofTrail academic/research report requiring examiner review; not an official Karnataka FSL template.")
+    evidence_rows = list_evidence(DB_PATH, case_id)
+    case_events = get_events(EVENT_DB_PATH, case_id)
+    snapshot_hash = hashlib.sha256(json.dumps(case_events, sort_keys=True, default=str).encode()).hexdigest()
+    fsl = st.session_state.get("fsl_report")
+    if fsl and fsl["case"]["snapshot_sha256"] != hashlib.sha256(json.dumps(fsl.get("events", []), sort_keys=True, default=str).encode()).hexdigest():
+        st.warning("The case changed after this report was prepared. The previous report remains preserved in this session; generate a new report.")
+
+    left, right = st.columns(2)
+    with left:
+        institution = st.text_input("Institution / laboratory", value="ProofTrail Research Workstation", key=f"fsl-institution-{case_id}")
+        department = st.text_input("Department / forensic division", value="Digital Forensics", key=f"fsl-department-{case_id}")
+        report_number = st.text_input("Report number", value=f"PT-FSL-{case_id[:8].upper()}", key=f"fsl-report-number-{case_id}")
+        crime_number = st.text_input("Crime number / FIR reference", key=f"fsl-crime-{case_id}")
+        requesting_authority = st.text_input("Requesting authority", key=f"fsl-authority-{case_id}")
+        examiner = st.text_input("Examiner name", value=st.session_state.get("authenticated", {}).get("display_name", "Not provided"), key=f"fsl-examiner-{case_id}")
+        designation = st.text_input("Examiner designation", value="Digital Forensic Examiner", key=f"fsl-designation-{case_id}")
+    with right:
+        registration_number = st.text_input("Registration number", key=f"fsl-registration-{case_id}")
+        police_station = st.text_input("Police station", key=f"fsl-police-{case_id}")
+        investigating_officer = st.text_input("Investigating officer", key=f"fsl-io-{case_id}")
+        forwarding_letter = st.text_input("Forwarding letter number and date", key=f"fsl-forwarding-{case_id}")
+        reviewer = st.text_input("Reviewer name", key=f"fsl-reviewer-{case_id}")
+        examination_dates = st.text_input("Examination dates", key=f"fsl-dates-{case_id}")
+        dispatch = st.text_input("Dispatch details", key=f"fsl-dispatch-{case_id}")
+    requisition = st.text_area("Examination requisition (one question per line)", key=f"fsl-requisition-{case_id}")
+    notes = st.text_area("Editable examiner description / review notes", key=f"fsl-notes-{case_id}")
+    selected_sections = st.multiselect("Report sections", list("ABCDEFGHIJKLMNOPQRS"), default=list("ABCDEFGHIJKLMNOPQRS"), key=f"fsl-sections-{case_id}")
+    st.write(f"Case UUID: `{case_id}` · Registered evidence: {len(evidence_rows)} · Normalized events: {len(case_events):,}")
+    with st.expander("Evidence inventory preview", expanded=True):
+        st.dataframe(evidence_rows, hide_index=True)
+
+    if st.button("Generate FSL Report", type="primary", key=f"generate-fsl-{case_id}"):
+        try:
+            graph_model = build_relationship_graph(EVENT_DB_PATH, case_id)
+            edge_details = []
+            for source, target, attrs in graph_model.edges(data=True):
+                edge_details.append({"source": source, "target": target, "label": attrs.get("label", ""),
+                                     "count": attrs.get("count", 1), "evidence_refs": attrs.get("evidence_refs", [])[:50]})
+            inventory = [dict(row) for row in evidence_rows]
+            for row in inventory:
+                row.setdefault("source_type", "Not recorded")
+                row.setdefault("size_bytes", row.get("size_bytes", "Not recorded"))
+            report = build_fsl_report(
+                case_id=case_id, case_name=cases[case_id], evidence=inventory,
+                events=case_events, operations=foundation.operations(case_id),
+                metadata={"institution": institution, "department": department, "report_number": report_number,
+                          "crime_number": crime_number, "requesting_authority": requesting_authority,
+                          "examiner_name": examiner, "examiner_designation": designation,
+                          "registration_number": registration_number, "police_station": police_station,
+                          "investigating_officer": investigating_officer, "forwarding_letter": forwarding_letter,
+                          "reviewer_name": reviewer, "examination_start": examination_dates,
+                          "examination_completion": examination_dates, "dispatch_details": dispatch},
+                requisition=requisition.splitlines(), selected_sections=selected_sections,
+                investigation=st.session_state.get("gated_run"), graph={"nodes": graph_model.number_of_nodes(), "edges": graph_model.number_of_edges(), "edge_details": edge_details},
+                analyst=st.session_state.get("authenticated", {}).get("username"), reviewer_notes=notes)
+            st.session_state["fsl_report"] = report
+            st.session_state.pop("fsl_manifest", None)
+            st.success("FSL report draft generated from the current case snapshot.")
+        except Exception as exc:
+            st.error(f"FSL report generation failed: {exc}")
+
+    fsl = st.session_state.get("fsl_report")
+    if fsl:
+        st.divider()
+        st.subheader("Section-by-section preview")
+        st.info(fsl["investigation_disclosure"])
+        st.markdown(render_fsl_markdown(fsl))
+        if fsl["status"] != "Examiner Approved":
+            review_status = st.selectbox("Review state", ["Draft", "Under Review"], key=f"fsl-status-{case_id}")
+            if st.button("Record examiner approval", key=f"fsl-approve-{case_id}"):
+                fsl["status"] = "Examiner Approved"
+                fsl["approval"] = {"approved": True, "approved_by": st.session_state.get("authenticated", {}).get("username", "Not provided"), "approved_utc": datetime.now(timezone.utc).isoformat()}
+                st.session_state["fsl_report"] = fsl
+                auth_store.audit(st.session_state.get("authenticated", {}).get("username"), "fsl_report_examiner_approved", st.session_state.get("auth_session_id", "unknown"))
+                st.success("Examiner approval recorded. Any new evidence requires a new report.")
+            elif review_status != fsl["status"]:
+                fsl["status"] = review_status
+                st.session_state["fsl_report"] = fsl
+        pdf = render_fsl_pdf(fsl, case_events)
+        docx = render_fsl_docx(fsl, case_events)
+        data = render_fsl_json(fsl, case_events)
+        markdown = render_fsl_markdown(fsl)
+        export_manifest = fsl_manifest(fsl, markdown, pdf, docx, data)
+        st.session_state["fsl_manifest"] = export_manifest
+        st.caption(f"Report SHA-256: {export_manifest['report_sha256']} · Snapshot SHA-256: {export_manifest['snapshot_sha256']}")
+        st.download_button("Download PDF", pdf, file_name=f"{fsl['report_number']}.pdf", mime="application/pdf", key=f"fsl-pdf-{case_id}")
+        st.download_button("Download editable DOCX", docx, file_name=f"{fsl['report_number']}.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", key=f"fsl-docx-{case_id}")
+        st.download_button("Download structured JSON", data, file_name=f"{fsl['report_number']}.json", mime="application/json", key=f"fsl-json-{case_id}")

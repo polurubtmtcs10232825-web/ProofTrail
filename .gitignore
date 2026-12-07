@@ -21,6 +21,7 @@ chat*.csv
 app_backup*.py
 
 .DS_Store
+.prooftrail-demo-workspace
 
 # Duplicate local files
 __init__ (2).py
