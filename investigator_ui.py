@@ -14,6 +14,9 @@ from ai_assistant.investigator import (PATTERN_LABELS, build_proof, describe, fo
 from reports.bound_proof import canonical, digest, export_bundle
 from reports.compositional import replay_isolated
 from reports.investigation_report import render
+from ai_assistant.comparison import compare, select
+from ai_assistant.providers import MLXProvider
+from ai_assistant.investigator import ExaminationLimits
 
 
 def semantic_records(snapshot,question):
@@ -59,6 +62,10 @@ def workspace(foundation, case, reports, signing_key, custody_value, pdf_rendere
     authorized=st.checkbox("Authorize analysis of this case for the question above",
                            key=key+"-authorize-"+digest(objective.encode()))
     semantic=st.checkbox("Use optional local multilingual search",key=key+"-semantic")
+    mode=st.radio("Analysis model", ["Gemma 3 4B", "ProofTrail-FM (experimental)", "Compare both"],
+                  key=key+"-model", horizontal=True)
+    depth=st.radio("Investigation mode", ["Quick", "Deep"], key=key+"-depth", horizontal=True,
+                   help="Quick uses one bounded model call; Deep enables multi-packet analysis and VDEA-style follow-up.")
     if st.button("Investigate evidence",disabled=not objective.strip() or not authorized,key=key+"-run"):
         try:
             with st.spinner("Planning the search, examining records and checking candidate claims"):
@@ -68,15 +75,48 @@ def workspace(foundation, case, reports, signing_key, custody_value, pdf_rendere
                             and previous.get("inventory") == inventory_stamp)
                 history = [*previous.get("history_context", []),
                            followup_entry(previous, st.session_state.get(key+"-receipts", []))] if matching else []
-                st.session_state[key]=investigate(snap,objective,history=history,
-                                                semantic=optional_semantic if semantic else None)
+                mlx = MLXProvider(os.environ.get("PROOFTRAIL_MLX_MODEL", "Qwen/Qwen3-1.7B"),
+                    adapter=os.environ.get("PROOFTRAIL_MLX_ADAPTER") or None,
+                    executable=os.environ.get("PROOFTRAIL_MLX_PYTHON", str(Path(__file__).resolve().parent/".mlx-venv/bin/python")))
+                runs=[]
+                limits = (ExaminationLimits(packets=1, per_packet=8, records=18, calls=1,
+                                            context=6000, generation=650, seconds=45,
+                                            planning=False, repair=False)
+                          if depth == "Quick" else ExaminationLimits())
+                if mode in {"Gemma 3 4B", "Compare both"}:
+                    gemma=investigate(snap,objective,history=history,
+                                      semantic=optional_semantic if semantic else None, limits=limits)
+                    gemma["model"]="Gemma 3 4B"; runs.append(gemma)
+                if mode in {"ProofTrail-FM (experimental)", "Compare both"}:
+                    smaller=investigate(snap,objective,history=history,provider=mlx,
+                                        semantic=optional_semantic if semantic else None, limits=limits)
+                    smaller["model"]="ProofTrail-FM (experimental)"; runs.append(smaller)
+                st.session_state[key]=runs[0]
                 st.session_state[key]["inventory"]=inventory_stamp
+                if len(runs)>1:
+                    st.session_state[key+"-comparison"]=compare(objective,snap,[
+                        {"model":r["model"],"claims":r["candidates"],"summary":r["summary"],
+                         "failures":r["failures"],"latency_seconds":r["seconds"]} for r in runs])
+                    st.session_state[key+"-model-results"]=runs
+                else:
+                    st.session_state.pop(key+"-comparison",None)
+                    st.session_state.pop(key+"-model-results",None)
                 st.session_state[key+"-receipts"]=[]
         except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError) as exc:
             st.error(f"Investigation unavailable: {exc}")
     result=st.session_state.get(key)
     if not result:
         return
+    comparison_result=st.session_state.get(key+"-comparison")
+    if comparison_result:
+        st.subheader("Independent model comparison")
+        st.caption("Both models received the same immutable snapshot and objective; model outputs are not shared.")
+        for model_result in st.session_state.get(key+"-model-results", []):
+            with st.expander(f"{model_result.get('model')} · {model_result.get('seconds', 0):.2f}s", expanded=True):
+                st.write(model_result.get("overview", "No accepted summary"))
+                st.write("Failures:", model_result.get("failures", []))
+                st.json(model_result.get("candidates", []))
+        st.json(comparison_result["agreement"])
     if objective.strip()!=result["question"]:
         st.info("Run the current question to replace the previous result.")
         return

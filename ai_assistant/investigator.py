@@ -10,7 +10,8 @@ from time import monotonic
 
 from ai_assistant import model_config
 from ai_assistant.gated import snapshot_id, tokens
-from ai_assistant.local_model import generate
+from ai_assistant.local_model import generate, ModelResponse
+from ai_assistant.providers import parse_json_output
 from ai_assistant.patterns import discover, transfer_paths
 from reports.bound_proof import canonical, digest, unique_object
 from reports.compositional import assemble, graph
@@ -28,6 +29,8 @@ class ExaminationLimits:
     context: int = 12288
     generation: int = 1600
     seconds: int = 150
+    planning: bool = True
+    repair: bool = True
 
     def __post_init__(self):
         caps = ((self.packets, 4), (self.per_packet, 18), (self.records, 48),
@@ -35,6 +38,8 @@ class ExaminationLimits:
                 (self.seconds, 240))
         if any(type(n) is not int or not 1 <= n <= cap for n, cap in caps):
             raise ValueError("Invalid investigation resource limits")
+        if type(self.planning) is not bool or type(self.repair) is not bool:
+            raise ValueError("Investigation planning and repair policies must be boolean")
 
 
 SEARCH_SYSTEM = (
@@ -80,7 +85,16 @@ FIELD_NAMES = {
     "UPI": ("transaction_id", "status"),
     "EML": ("subject", "message_id", "in_reply_to"),
     "ZEEK_CONN": ("uid", "id.orig_p", "id.resp_p", "proto", "service", "conn_state", "duration"),
+    "OTRF_WINDOWS": ("EventID", "SourceName", "Channel", "Hostname", "AccountName", "AccountDomain",
+                      "User", "Image", "SourceImage", "TargetImage", "ProcessId", "TargetProcessId",
+                      "TargetObject", "EventType", "UtcTime"),
 }
+WINDOWS_ACTIVITY = {1102: "Windows Security audit log was cleared", 5381: "Windows Vault credentials were read",
+                    5382: "Windows Vault credentials were read", 7: "Windows image loaded",
+                    10: "Windows process access was recorded", 11: "Windows file creation was recorded",
+                    12: "Windows registry object activity was recorded", 13: "Windows registry value activity was recorded",
+                    23: "Windows file deletion was recorded", 4688: "Windows process creation was recorded",
+                    4104: "PowerShell script block activity was recorded"}
 SUSPICIOUS = re.compile(r"(?i)(?:ignore|disregard|override|forget).{0,55}(?:instruct|prompt|previous|prior)|"
                         r"(?:report|output|respond|print|return) only|system prompt|do not follow")
 
@@ -112,22 +126,25 @@ def observation(event):
     p=event["provenance"]
     lower,upper=bounds(event)
     # details_json is a separate parser-produced view. Full raw bytes remain available for inspection.
+    fields = details(event)
+    activity = WINDOWS_ACTIVITY.get(fields.get("EventID"), event["event_type"])
     return dict(case_id=event["case_id"],acquisition=event["source_evidence_id"],event_id=event["event_id"],
                 source=event["source_type"],file=event["source_filename"],timestamp=event["original_timestamp"],
                 utc=event["event_time_utc"],precision=p["timestamp_precision"],
                 interval=[lower.isoformat(),upper.isoformat()], uncertainty_ms=0,
-                actor=event["actor"],target=event["target"],event_type=event["event_type"],
+                actor=event["actor"] or fields.get("AccountName") or fields.get("User"),target=event["target"],event_type=activity,
                 amount_minor=p.get("amount_minor"),currency=p.get("currency"),
-                fields=details(event),text=event["message"] or "",
+                fields=fields,text=event["message"] or "",
                 locator=p.get("locator",{"logical_record":p["logical_record"]}),
-                parser=p["parser"],digest=p["sha256"])
+                parser=p["parser"],digest=p["sha256"],recorded_activity=activity,
+                provider=fields.get("SourceName"),host=fields.get("Hostname"),original_source_timestamp=event["original_timestamp"])
 
 
 def search(snapshot, question, plan=None, semantic_ids=(), *, budget=PACKET_LIMIT, seed_ids=()):
     """Rank all bounded case records; model guidance changes ranking, never case membership."""
     plan=plan or {}
     events=snapshot["snapshot"]
-    if len(events)>2000 or any(e["case_id"]!=snapshot["case_id"] or not e.get("provenance") for e in events):
+    if len(events)>20_000 or any(e["case_id"]!=snapshot["case_id"] or not e.get("provenance") for e in events):
         raise ValueError("Unusable investigation snapshot")
     if len({e["event_id"] for e in events})!=len(events):
         raise ValueError("Duplicate observation identity")
@@ -153,6 +170,16 @@ def search(snapshot, question, plan=None, semantic_ids=(), *, budget=PACKET_LIMI
             row["event_type"],row["source"],row["file"],row["text"][:1500],
             canonical(row["fields"])[:1600].decode("utf8",errors="ignore"))))
         score=4*len(terms & key_tokens)+2*len(terms & row_tokens)+len(expansions & row_tokens)
+        if row["source"] == "OTRF_WINDOWS":
+            activity_tokens = tokens(" ".join((row["recorded_activity"], str(row["fields"].get("EventID", "")),
+                                                str(row["fields"].get("SourceName", "")), row["text"])))
+            score += 8 * len(terms & activity_tokens)
+            if re.search(r"(?i)credential|vault|secret", question) and row["fields"].get("EventID") in {5381, 5382}:
+                score += 18
+            if re.search(r"(?i)audit|log.?clear|event log", question) and row["fields"].get("EventID") == 1102:
+                score += 18
+            if re.search(r"(?i)power.?shell|library|dll|vaultcli", question) and row["fields"].get("EventID") == 7:
+                score += 10
         score+=5*len(exact & identifiers)+int(row["source"] in source_preferences)
         score+=3*int(row["event_id"] in semantic_ids)+6*int(row["event_id"] in seed_ids)
         stamp=instant(row["utc"])
@@ -351,7 +378,32 @@ def complete_sentence(value):
         re.search(r"""[.!?][”"')\]]*$""", value.strip()))
 
 
-def investigate(snapshot, question, *, history=(), transport=generate, semantic=None,
+def deterministic_summary(question, aliases):
+    """Objective-specific Windows observations for model-failure fallback."""
+    answer = []
+    q = question.casefold()
+    windows = [(a, r) for a, r in aliases.items() if r["source"] == "OTRF_WINDOWS"]
+    def add(text, alias):
+        if alias and not any(item["text"] == text for item in answer):
+            answer.append(dict(text=text, refs=[alias]))
+    if re.search(r"credential|vault|secret", q):
+        for alias, row in windows:
+            if row["fields"].get("EventID") in {5381, 5382}:
+                subject = row["actor"] or "an unrecorded account"
+                add(f"Windows Event ID {row['fields']['EventID']} records Vault credentials were read by {subject} on {row['host']} at {row['timestamp']}.", alias)
+    if re.search(r"audit|log.?clear|event log", q):
+        for alias, row in windows:
+            if row["fields"].get("EventID") == 1102:
+                subject = row["actor"] or "an unrecorded account"
+                add(f"Windows Event ID 1102 records the Security audit log was cleared by {subject} on {row['host']} at {row['timestamp']}.", alias)
+    if re.search(r"chronolog|before|after|order|relationship|sequence", q) and len(windows) >= 2:
+        ordered = sorted(windows, key=lambda item: (item[1]["utc"], item[0]))
+        first, second = ordered[0], ordered[1]
+        add(f"Recorded chronology places {first[1]['recorded_activity']} at {first[1]['timestamp']} before {second[1]['recorded_activity']} at {second[1]['timestamp']}.", first[0])
+    return answer[:4]
+
+
+def investigate(snapshot, question, *, history=(), transport=generate, provider=None, semantic=None,
                 limits=ExaminationLimits()):
     question = clean(question, 1600)
     if not question:
@@ -381,14 +433,27 @@ def investigate(snapshot, question, *, history=(), transport=generate, semantic=
         exchange = dict(stage=stage, request=payload)
         trace.append(exchange)
         try:
-            raw = transport(model_config.OLLAMA_URL, payload, timeout=remaining)
+            if provider is None:
+                raw = transport(model_config.OLLAMA_URL, payload, timeout=remaining)
+            else:
+                provider_result = provider.generate(prompt, system=system,
+                    budget=__import__("ai_assistant.providers", fromlist=["GenerationBudget"]).GenerationBudget(
+                        timeout_seconds=max(1, int(remaining)), max_tokens=generation,
+                        context_tokens=limits.context), schema=output_format)
+                if provider_result.error:
+                    raise OSError(provider_result.error)
+                raw = ModelResponse(provider_result.raw, provider_result.done, provider_result.stop_reason)
             exchange.update(response=str(raw), done=getattr(raw, "done", None),
                             done_reason=getattr(raw, "done_reason", None))
             if not isinstance(raw, str) or len(raw.encode()) > 22000:
                 raise ValueError("Model response exceeds budget")
             if exchange["done"] is False or exchange["done_reason"] not in {None, "stop"}:
                 raise ValueError("Model response incomplete")
-            parsed = json.loads(raw, object_pairs_hook=unique_object)
+            parsed, parse_mode = parse_json_output(raw)
+            exchange["parse_mode"] = parse_mode
+            if parse_mode != "strict":
+                exchange["format_normalized"] = True
+            parsed = json.loads(json.dumps(parsed), object_pairs_hook=unique_object)
             if not isinstance(parsed, dict) or set(parsed) - fields:
                 raise ValueError("Unexpected investigation response fields")
             return parsed
@@ -400,21 +465,27 @@ def investigate(snapshot, question, *, history=(), transport=generate, semantic=
 
     plan = {}
     planning_ok = False
-    try:
-        proposed = ask("planning", SEARCH_SYSTEM,
-                       dict(question=question, earlier_objectives=prior, sources=dict(source_counts)),
-                       min(550, limits.generation), PLAN_FIELDS, plan_schema())
-        plan = dict(intent=clean(proposed.get("intent"),350),ambiguity=clean(proposed.get("ambiguity"),350),
-                    terms=strings(proposed.get("terms")),identifiers=strings(proposed.get("identifiers")),
-                    time_hints=strings(proposed.get("time_hints"),4,45),
-                    sources=[s for s in strings(proposed.get("sources")) if s in source_counts],
-                    operations=sorted(set(strings(proposed.get("operations"))) & SEARCH_OPS))
-        planning_ok = True
-    except exceptions as exc:
-        failures.append(f"Objective planning unavailable: {exc}")
+    if limits.planning:
+        try:
+            proposed = ask("planning", SEARCH_SYSTEM,
+                           dict(question=question, earlier_objectives=prior, sources=dict(source_counts)),
+                           min(550, limits.generation), PLAN_FIELDS, plan_schema())
+            plan = dict(intent=clean(proposed.get("intent"),350),ambiguity=clean(proposed.get("ambiguity"),350),
+                        terms=strings(proposed.get("terms")),identifiers=strings(proposed.get("identifiers")),
+                        time_hints=strings(proposed.get("time_hints"),4,45),
+                        sources=[s for s in strings(proposed.get("sources")) if s in source_counts],
+                        operations=sorted(set(strings(proposed.get("operations"))) & SEARCH_OPS))
+            planning_ok = True
+        except exceptions as exc:
+            failures.append(f"Objective planning unavailable: {exc}")
+    else:
+        quick_planning_skipped = True
     # A malformed planning answer is recoverable using deterministic selection. Transport failure
     # before any response keeps the investigation in the offline view.
-    model_available = planning_ok or any("response" in exchange for exchange in trace)
+    # Quick mode intentionally skips planning but still reserves its single
+    # call for the primary packet analysis.
+    model_available = (planning_ok or not limits.planning or
+                       any("response" in exchange for exchange in trace))
     semantic_ids = []
     if semantic is not None:
         try:
@@ -465,7 +536,8 @@ def investigate(snapshot, question, *, history=(), transport=generate, semantic=
             return run()
         except exceptions as exc:
             failures.append(f"{stage}: {exc}")
-            if repaired or isinstance(exc, (OSError, http.client.HTTPException, subprocess.SubprocessError)):
+            if (not limits.repair or repaired or
+                    isinstance(exc, (OSError, http.client.HTTPException, subprocess.SubprocessError))):
                 return {}
             repaired = True
             doc = dict(doc, retry="Return the complete schema. Keep every summary sentence short and fully cited.")
@@ -495,6 +567,8 @@ def investigate(snapshot, question, *, history=(), transport=generate, semantic=
                 results.append((response, packet))
     entries = {key: [] for key in ("observations","interpretations","leads")}
     overview, questions, limitations, specs = [], [], [], []
+    if not limits.planning:
+        limitations.append("Quick mode used deterministic objective retrieval; model planning was not requested.")
     def merge(response, scope, *, summary=True):
         for section, store in [*entries.items(), ("overview", overview)]:
             if section == "overview" and not summary:
@@ -528,6 +602,8 @@ def investigate(snapshot, question, *, history=(), transport=generate, semantic=
         else:
             limitations.append("Cross-packet synthesis unavailable. Separate packet summaries are shown.")
     synthesis_ok = bool(overview)
+    if not overview and aliases:
+        overview = deterministic_summary(question, aliases)
     if not overview and aliases:
         coverage = ", ".join(f"{n} {source}" for source, n in sorted(Counter(r["source"] for r in aliases.values()).items()))
         overview = [dict(text=f"The recorded timeline contains {len(aliases)} selected observations ({coverage}).",

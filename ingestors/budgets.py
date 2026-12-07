@@ -4,7 +4,10 @@ from contextvars import ContextVar
 SOURCE_COUNT = 64
 DECODED_BYTES = 8 * 1024 * 1024
 ENCODED_BYTES = (DECODED_BYTES * 4 + 2) // 3 + SOURCE_COUNT * 4
-EVENT_COUNT = 2000
+# Full forensic snapshots may exceed model packet limits. Retrieval and model
+# callers remain bounded independently; capture must not truncate the source.
+EVENT_COUNT = 20_000
+STANDARD_EVENT_COUNT = 2_000
 GRAPH_BYTES = 16 * 1024 * 1024
 EVENT_ALLOWANCE = ContextVar("event_allowance",default=None)
 

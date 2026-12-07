@@ -13,7 +13,7 @@ from pathlib import Path
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from ingestors.budgets import EVENT_ALLOWANCE, EVENT_COUNT, check_sources
+from ingestors.budgets import EVENT_ALLOWANCE, EVENT_COUNT, STANDARD_EVENT_COUNT, check_sources
 from ingestors.event_store import get_events
 from vault.registration import VERSION, derive_events, publish
 from verify.typed_claims import POLICY, RULES, case_uuid, decision, input_error, verify
@@ -94,7 +94,8 @@ def rebuild(case, sources, *, bounded=False):
         data = base64.b64decode(item["bytes_base64"], validate=True)
         if len(data) != m["size_bytes"] or digest(data) != m["sha256"]:
             raise ValueError("Evidence digest mismatch")
-        token=EVENT_ALLOWANCE.set(EVENT_COUNT-len(events) if bounded else None)
+        event_limit = EVENT_COUNT if item["recipe"].get("source_type") == "ZEEK_CONN" else STANDARD_EVENT_COUNT
+        token=EVENT_ALLOWANCE.set(event_limit-len(events) if bounded else None)
         try:
             events.extend(derive_events(data,m,item["recipe"]))
         finally:
@@ -133,8 +134,11 @@ def freeze(foundation, case, claim, *, bounded=False):
         events = rebuild(case, sources,bounded=bounded)
         if canonical(events) != canonical(sorted_events(e for e in rows if e.get("provenance"))):
             raise ValueError("Stored events differ from source reconstruction")
-    except (ValueError, OSError, LookupError, TypeError, csv.Error, sqlite3.Error):
-        return decision(claim["type"], "INTEGRITY_FAILED", "SOURCE_OR_SNAPSHOT_FAILED"), None
+    except (ValueError, OSError, LookupError, TypeError, csv.Error, sqlite3.Error) as exc:
+        # Keep the failure class actionable without returning source content or
+        # paths. The integrity decision remains fail-closed.
+        detail = f"{type(exc).__name__}: {str(exc)[:160]}".replace("\n", " ")
+        return decision(claim["type"], "INTEGRITY_FAILED", f"SOURCE_OR_SNAPSHOT_FAILED[{detail}]"), None
     legacy = sum(not e.get("provenance") for e in rows)
     try:
         result = verify(case, claim, events, legacy)

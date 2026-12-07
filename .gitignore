@@ -59,6 +59,10 @@ reports/*.md
 *.pth
 *.pt
 checkpoint-*/
+training_data/generated/
+training_runs/
+.mlx-venv/
+models/
 *.zip
 *.bundle
 *.tmp

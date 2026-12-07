@@ -51,6 +51,8 @@ from ingestors.event_store import (
     init_event_db,
     get_events,
 )
+from auth import (AuthStore, clear_sensitive_state, render_auth_gate,
+                  reset_workspace, workspace_inventory, workspace_is_designated_demo)
 
 ROOT = Path(os.environ.get("PROOFTRAIL_DATA_DIR", Path(__file__).parent)).resolve()
 DB_PATH = ROOT / "prooftrail.sqlite3"
@@ -59,6 +61,7 @@ VAULT_DIR = ROOT / "vault"
 REPORTS_DIR = ROOT / "reports"
 BLOCKCHAIN_DB_PATH = ROOT / "prooftrail_blockchain.sqlite3"
 SIGNING_KEY_PATH = VAULT_DIR / "keys" / "prooftrail_ed25519.pem"
+AUTH_DB_PATH = ROOT / "auth.sqlite3"
 
 def create_pdf_report(report_text):
     """Convert the generated Markdown report into a formatted PDF."""
@@ -193,6 +196,12 @@ st.set_page_config(
     layout="wide",
 )
 
+auth_store = AuthStore(AUTH_DB_PATH)
+render_auth_gate(st, auth_store, int(os.environ.get("PROOFTRAIL_AUTH_TIMEOUT_SECONDS", "1800")))
+if (ROOT / ".prooftrail-reset-in-progress").exists():
+    st.error("Workspace reset is in progress. Please retry after it completes.")
+    st.stop()
+
 init_db(DB_PATH)
 init_event_db(EVENT_DB_PATH)
 init_blockchain_db(BLOCKCHAIN_DB_PATH)
@@ -205,6 +214,36 @@ with st.sidebar:
     name = st.text_input("New case name")
     if st.button("Create case", disabled=not name.strip()):
         st.session_state["selected_case"] = create_case(DB_PATH, name)
+    st.divider()
+    st.subheader("Data Management")
+    reset_allowed = workspace_is_designated_demo(ROOT)
+    if not reset_allowed:
+        st.caption("Reset is disabled: this is not a designated demonstration workspace.")
+    if st.button("Reset All Data", disabled=not reset_allowed, type="secondary", use_container_width=True):
+        st.session_state["reset_dialog"] = True
+    if st.session_state.get("reset_dialog") and reset_allowed:
+        affected = workspace_inventory(ROOT)
+        st.warning("This will affect exactly: " + "; ".join(f"{key}: {value}" for key, value in affected.items()))
+        st.caption("A verified recoverable archive will be created before active data is cleared. Accounts, audit logs, keys, models, adapters, datasets, benchmarks and source are preserved.")
+        reset_password = st.text_input("Re-enter your password", type="password", key="reset-password")
+        reset_phrase = st.text_input("Type RESET ALL", key="reset-phrase")
+        if st.button("Confirm permanent workspace reset", type="primary", use_container_width=True):
+            analyst = st.session_state.get("authenticated", {})
+            ok, _, reason = auth_store.authenticate(reset_password and analyst.get("username"), reset_password, st.session_state["auth_session_id"])
+            if not ok:
+                st.error("Password reauthentication failed." if reason != "throttled" else "Too many attempts; try again shortly.")
+            elif reset_phrase != "RESET ALL":
+                st.error("Confirmation phrase must be exactly RESET ALL.")
+            else:
+                try:
+                    archive, counts = reset_workspace(ROOT, init_db=init_db, init_event_db=init_event_db, init_blockchain_db=init_blockchain_db)
+                    auth_store.audit(analyst.get("username"), f"workspace_reset:{ROOT}:{archive}", st.session_state["auth_session_id"])
+                    clear_sensitive_state(st.session_state)
+                    st.session_state.pop("reset_dialog", None)
+                    st.success(f"Workspace reset complete. Archive: {archive}")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Reset aborted; active data was not cleared: {exc}")
     cases = list_cases(DB_PATH)
     if not cases:
         st.info("Create a case to begin.")
@@ -217,17 +256,20 @@ with st.sidebar:
             st.session_state.pop(key, None)
         st.session_state["active_case"] = case_id
     st.caption("Use fictional evidence while developing.")
-tab_investigator, tab_upload, tab_evidence, tab_verify, tab_timeline, tab_claims, tab_ai, tab_proof, tab_report, tab_graph = st.tabs(
+    analyst = st.session_state.get("authenticated", {})
+    st.caption(f"Signed in: {analyst.get('display_name', analyst.get('username', 'Analyst'))}")
+    if st.button("Log out", use_container_width=True):
+        auth_store.audit(analyst.get("username"), "logout", st.session_state["auth_session_id"])
+        clear_sensitive_state(st.session_state)
+        st.session_state.pop("authenticated", None)
+        st.rerun()
+tab_upload, tab_evidence, tab_timeline, tab_investigator, tab_claims, tab_graph = st.tabs(
     [
-        "AI Forensic Investigator",
-        "Upload evidence",
-        "Evidence register",
-        "Verify integrity",
-        "Event timeline",
+        "Upload Evidence",
+        "Evidence Register & Hash Value Integrity",
+        "Event Timeline & Dataset Analysis",
+        "AI Investigation Bot",
         "Claim Verifier",
-        "Expert Assistant",
-        "Proof Generation & Replay",
-        "Investigation Report",
         "Relationship Graph",
     ]
 )
@@ -241,6 +283,13 @@ tab_investigator, tab_upload, tab_evidence, tab_verify, tab_timeline, tab_claims
 # --------------------------------------------------
 
 foundation = Foundation(DB_PATH, VAULT_DIR, BLOCKCHAIN_DB_PATH, EVENT_DB_PATH)
+
+
+@st.cache_data(show_spinner=False, max_entries=32)
+def cached_dataset_profile(case_id, snapshot_key, events, inventory_count):
+    """Cache only deterministic profile data, scoped by case and evidence snapshot."""
+    from ai_assistant.profiling import profile
+    return profile(events, source_inventory=[None] * inventory_count)
 
 
 def signing_key():
@@ -345,7 +394,7 @@ with tab_evidence:
 # TAB 3: VERIFY EVIDENCE INTEGRITY
 # --------------------------------------------------
 
-with tab_verify:
+with tab_evidence:
     st.subheader("Re-check stored evidence")
 
     rows = list_evidence(
@@ -406,7 +455,7 @@ with tab_verify:
 # TAB 4: EVENT TIMELINE
 # --------------------------------------------------
 
-with tab_timeline:
+with tab_upload:
     st.subheader("Import evidence into the event timeline")
 
     st.write("Import a supported source file. ProofTrail preserves its original bytes "
@@ -549,7 +598,69 @@ with tab_timeline:
 
 
 # --------------------------------------------------
-# TAB 5: CLAIM VERIFIER
+# TAB 5B: DETERMINISTIC DATASET ANALYSIS
+# --------------------------------------------------
+
+with tab_timeline:
+    from ai_assistant.profiling import profile
+    from ai_assistant.folder_monitor import FolderMonitor, MonitorConfig
+    st.subheader("Automatic evidence-aware dataset analysis")
+    st.caption("Statistics are computed from parsed, source-bound timeline records. Model interpretation requires a separate explicit investigation authorization.")
+    dataset_authorized = st.checkbox("Authorize profiling this case", key=f"profile-auth-{case_id}")
+    if dataset_authorized:
+        dataset_events = get_events(EVENT_DB_PATH, case_id)
+        operations = foundation.operations(case_id)
+        snapshot_key = hashlib.sha256(json.dumps(dataset_events, sort_keys=True, default=str).encode()).hexdigest()
+        dataset_profile = cached_dataset_profile(case_id, snapshot_key, dataset_events, len(operations))
+        c1,c2,c3,c4 = st.columns(4)
+        c1.metric("Evidence files", dataset_profile["source_count"])
+        c2.metric("Parsed records", dataset_profile["parsed_records"])
+        c3.metric("Rejected records", dataset_profile["rejected_records"])
+        c4.metric("Duplicate observations", dataset_profile["duplicate_observations"])
+        st.json({k: dataset_profile[k] for k in ("timestamp_range", "source_types", "event_distributions",
+                                                   "data_quality_limitations")})
+        if dataset_profile.get("network"):
+            st.subheader("Network connection profile")
+            st.json(dataset_profile["network"])
+        st.subheader("Recorded entities and relationships")
+        st.dataframe([{"Entity":k,"Activity":v} for k,v in dataset_profile["supported_entities"].items()], hide_index=True)
+        st.dataframe([{"Relationship":k,"Observations":v} for k,v in dataset_profile["recorded_relationships"].items()], hide_index=True)
+        st.subheader("Evidence fingerprints")
+        hashes=[]
+        for operation in operations:
+            try:
+                manifest=json.loads(operation["manifest"])
+                hashes.append({"Evidence ID":operation["id"],"Filename":manifest.get("filename"),
+                               "SHA-256":manifest.get("sha256"),"Ingestion":operation.get("ingestion")})
+            except (TypeError,ValueError,KeyError):
+                continue
+        st.dataframe(hashes, hide_index=True)
+
+    st.divider()
+    st.subheader("Authorized completed-file monitoring")
+    st.caption("Disabled by default. This processes completed files only when the examiner explicitly starts polling.")
+    monitor_dir = st.text_input("Approved local evidence directory", key=f"monitor-dir-{case_id}")
+    monitor_source = st.selectbox("Monitoring ingestion profile", ["CDR", "UPI", "CHAT", "SYSLOG"], key=f"monitor-source-{case_id}")
+    monitor_authorized = st.checkbox("Authorize this case and directory", key=f"monitor-auth-{case_id}")
+    monitor_key = f"monitor-{case_id}"
+    if monitor_authorized and monitor_dir:
+        try:
+            state_path = ROOT / "monitor_state" / f"{case_id}.json"
+            if monitor_key not in st.session_state:
+                st.session_state[monitor_key] = FolderMonitor(
+                    foundation, case_id, MonitorConfig(monitor_dir, monitor_source), state_path, signing_key)
+            monitor = st.session_state[monitor_key]
+            b1,b2,b3,b4 = st.columns(4)
+            if b1.button("Start", key=monitor_key+"-start"): monitor.start()
+            if b2.button("Poll completed files", key=monitor_key+"-poll"): st.session_state[monitor_key+"-last"] = monitor.poll()
+            if b3.button("Pause", key=monitor_key+"-pause"): monitor.pause()
+            if b4.button("Stop", key=monitor_key+"-stop"): monitor.stop()
+            st.json({"status": monitor.status(), "last_poll": st.session_state.get(monitor_key+"-last", {})})
+        except (OSError, ValueError, TypeError) as exc:
+            st.error(f"Monitoring unavailable: {exc}")
+
+
+# TAB 6: CLAIM VERIFIER
 # --------------------------------------------------
 
 def claim_form(prefix):
@@ -637,7 +748,7 @@ st.caption(
 # TAB 6: AI INVESTIGATION ASSISTANT
 # --------------------------------------------------
 
-with tab_ai:
+with tab_investigator:
     with st.expander("Registration custody checkpoint"):
         st.caption("Global registration ledger head. Store the digest through a trusted external channel.")
         if st.button("Check and export ledger head"):
@@ -821,7 +932,7 @@ def composite_panel():
         st.download_button("Download graph proof",Path(receipt["path"]).read_bytes(),file_name="graph.ptbundle")
 
 
-with tab_proof:
+with tab_claims:
     with st.expander("Compositional verification"):
         try:
             composite_panel()
@@ -872,7 +983,7 @@ with tab_proof:
 # TAB 8: INVESTIGATION REPORT
 # --------------------------------------------------
 
-with tab_report:
+with tab_investigator:
     st.subheader("Investigation Case Report")
 
     st.write(
@@ -1054,9 +1165,10 @@ with tab_graph:
         st.warning("Enter a Case ID in the sidebar.")
     else:
         try:
-            relationship_graph = build_relationship_graph(
+            relationship_graph, graph_diagnostics = build_relationship_graph(
                 EVENT_DB_PATH,
                 case_id,
+                return_diagnostics=True,
             )
 
             with st.expander("Cross-source identifier associations"):
@@ -1090,11 +1202,38 @@ with tab_graph:
             col1.metric("Entities (nodes)", node_count)
             col2.metric("Relationships (edges)", edge_count)
 
+            st.caption(
+                f"Case {graph_diagnostics['case_id']} · "
+                f"{graph_diagnostics['events']:,} stored events · "
+                f"Sources: {', '.join(f'{k}={v:,}' for k, v in sorted(graph_diagnostics['source_types'].items())) or 'none'}"
+            )
+
             if node_count == 0 or edge_count == 0:
-                st.info(
-                    "No relationships could be generated. "
-                    "The timeline needs events containing both an actor and a target."
+                st.warning(
+                    "No relationships are available for the selected case. "
+                    f"{graph_diagnostics['missing_endpoints']:,} of "
+                    f"{graph_diagnostics['events']:,} events lacked both relationship endpoints. "
+                    "No nodes or edges were fabricated."
                 )
+                if graph_diagnostics["events"] == 0:
+                    populated_cases = []
+                    for candidate_id, candidate_name in cases.items():
+                        if candidate_id == case_id:
+                            continue
+                        try:
+                            candidate_count = len(get_events(EVENT_DB_PATH, candidate_id))
+                        except (OSError, ValueError):
+                            candidate_count = 0
+                        if candidate_count:
+                            populated_cases.append(
+                                f"{candidate_name} ({candidate_id}): {candidate_count:,} events"
+                            )
+                    if populated_cases:
+                        st.info(
+                            "This case has registered evidence but no normalized timeline events. "
+                            "Select a case with matching normalized events, if it is the intended acquisition:\n\n"
+                            + "\n".join(f"- {item}" for item in populated_cases)
+                        )
             else:
                 with tempfile.TemporaryDirectory() as temp_dir:
                     graph_path = Path(temp_dir) / "relationship_graph.html"
@@ -1119,6 +1258,8 @@ with tab_graph:
                     🟣 CHAT — Chat Records
 
                     🟠 SYSLOG — System Activity
+
+                    🔴 ZEEK_CONN — Network Connections (source IP → destination IP)
                     """
                 )
 

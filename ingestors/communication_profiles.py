@@ -6,6 +6,7 @@ from email.parser import BytesParser
 from email.utils import parsedate_to_datetime
 from ipaddress import ip_address
 import re
+from decimal import InvalidOperation
 
 EML_BYTES=262_144
 EML_PARTS=16
@@ -44,15 +45,71 @@ def zeek(row):
     if row["proto"] not in ("tcp","udp") or not isinstance(row["uid"],str) or not 1<=len(row["uid"])<=128:
         raise ValueError("Zeek profile supports TCP and UDP with a connection UID")
     for key in ("service","conn_state"):
-        if key in row and (not isinstance(row[key],str) or len(row[key])>256):
+        if key in row and row[key] is not None and (not isinstance(row[key],str) or len(row[key])>256):
             raise ValueError("Invalid Zeek service or connection state")
-    if "duration" in row and (type(row["duration"]) not in (Decimal,int)
+    if "duration" in row and row["duration"] is not None and (type(row["duration"]) not in (Decimal,int)
                              or not Decimal(row["duration"]).is_finite() or row["duration"]<0):
         raise ValueError("Invalid Zeek duration")
     retained={name:str(value) if isinstance(value,Decimal) else value for name,value in row.items()
               if name in set(required)|{"service","duration","conn_state","orig_bytes","resp_bytes"}
               and type(value) in (str,int,Decimal)}
     return str(stamp),clock,"NETWORK_CONNECTION",row["id.orig_h"],row["id.resp_h"],"",retained
+
+
+def zeek_ascii(lines):
+    """Parse a bounded native Zeek log, retaining schema and source locations."""
+    separator = "\t"
+    empty, unset = "(empty)", "-"
+    fields = types = None
+    rows = []
+    for number, raw in lines:
+        if raw.startswith("#separator "):
+            token = raw.split(" ", 1)[1]
+            separator = chr(int(token[2:], 16)) if token.startswith("\\x") else token
+        elif raw.startswith("#empty_field"):
+            empty = raw.split(separator, 1)[1]
+        elif raw.startswith("#unset_field"):
+            unset = raw.split(separator, 1)[1]
+        elif raw.startswith("#fields"):
+            fields = raw.split(separator)[1:]
+        elif raw.startswith("#types"):
+            types = raw.split(separator)[1:]
+            if not fields or len(fields) != len(types):
+                raise ValueError("Zeek fields/types header mismatch")
+        elif raw.startswith("#") or not raw.strip():
+            continue
+        else:
+            if fields is None or types is None:
+                raise ValueError("Zeek data appeared before fields/types headers")
+            values = raw.split(separator)
+            if len(values) != len(fields):
+                raise ValueError(f"Zeek record {number} has {len(values)} fields; expected {len(fields)}")
+            row = {}
+            for name, kind, value in zip(fields, types, values):
+                if value == unset:
+                    row[name] = None
+                elif value == empty:
+                    row[name] = ""
+                elif kind in {"time", "interval", "double"}:
+                    try:
+                        row[name] = Decimal(value)
+                    except (InvalidOperation, ValueError):
+                        raise ValueError(f"Invalid Zeek {kind} at record {number}")
+                elif kind in {"port", "count", "int"}:
+                    try:
+                        row[name] = int(value)
+                    except ValueError:
+                        raise ValueError(f"Invalid Zeek {kind} at record {number}")
+                elif kind == "bool":
+                    if value not in {"T", "F"}:
+                        raise ValueError(f"Invalid Zeek boolean at record {number}")
+                    row[name] = value == "T"
+                else:
+                    row[name] = value
+            rows.append((number, row))
+    if not fields or not types:
+        raise ValueError("Zeek fields/types headers are required")
+    return rows
 
 
 def eml(data):

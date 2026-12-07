@@ -178,6 +178,43 @@ def test_truncated_response_has_one_retry_and_deterministic_fallback(source_case
     assert "Unfinished" not in result["overview"] and len(result["failures"]) == 2
 
 
+def test_quick_mode_reserves_single_call_for_packet_analysis(source_case):
+    f, case, _, _ = source_case
+    calls = []
+    def one_call(_, payload, **kwargs):
+        request = json.loads(payload["prompt"])
+        assert "records" in request
+        calls.append(request)
+        ref = request["records"][0]["id"]
+        return ModelResponse(json.dumps(complete_response(ref, "A cited record was examined.")), True, "stop")
+    limits = ExaminationLimits(packets=1, per_packet=8, records=18, calls=1,
+                               context=6000, generation=650, seconds=45,
+                               planning=False, repair=False)
+    result = investigate(capture(f, case), "Review the recorded evidence", transport=one_call,
+                         limits=limits)
+    assert len(calls) == 1
+    assert result["coverage"]["calls"] == 1
+    assert "budget exhausted" not in " ".join(result["failures"]).lower()
+    assert result["summary_origin"] in {"Gemma", "Deterministic coverage"}
+
+
+def test_each_investigation_starts_with_a_fresh_budget(source_case):
+    f, case, _, _ = source_case
+    calls = []
+    def one_call(_, payload, **kwargs):
+        request = json.loads(payload["prompt"]); calls.append(request)
+        ref = request.get("records", [{"id": "E01"}])[0]["id"]
+        return ModelResponse(json.dumps(complete_response(ref)), True, "stop")
+    limits = ExaminationLimits(packets=1, per_packet=8, records=18, calls=1,
+                               context=6000, generation=650, seconds=45,
+                               planning=False, repair=False)
+    snap = capture(f, case)
+    first = investigate(snap, "First question", transport=one_call, limits=limits)
+    second = investigate(snap, "Second question", transport=one_call, limits=limits)
+    assert first["coverage"]["calls"] == second["coverage"]["calls"] == 1
+    assert len(calls) == 2
+
+
 def test_packets_retain_unique_aliases_and_explicit_sources(source_case):
     f,case,_,_ = source_case
     sent = []

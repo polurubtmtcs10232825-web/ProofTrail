@@ -5,15 +5,16 @@ from datetime import datetime
 from decimal import Decimal
 
 from ingestors.budgets import check_record
-from ingestors.communication_profiles import eml,zeek
+from ingestors.communication_profiles import eml,zeek,zeek_ascii
 from ingestors.common import parse_timestamp
 
 NATIVE = {"WHATSAPP": "whatsapp-text-v1", "JSON": "application-json-v1",
           "JSONL": "application-jsonl-v1", "OTRF_WINDOWS": "otrf-winevent-v1", "AUTH_SYSLOG": "auth-rfc5424-v1",
-          "ZEEK_CONN": "zeek-conn-jsonl-v1", "EML": "eml-plain-v1"}
+          "ZEEK_CONN": "zeek-conn-v2", "EML": "eml-plain-v1"}
 MAX_BYTES = 2 * 1024 * 1024
 MAX_LINES = 20_000
 MAX_RECORDS = 5_000
+MAX_ZEEK_RECORDS = 20_000
 MAX_LINE_BYTES = 32_768
 MAX_JSON_DEPTH = 16
 STAMP = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)"
@@ -78,6 +79,20 @@ def windows_event(row):
     if not re.fullmatch(STAMP,stamp):
         raise ValueError("Explicit event creation time required")
     metadata={k:row[k] for k in ("Channel","SourceName","Hostname","EventID")}
+    for key in ("ProviderGuid", "Task", "Level", "Keywords", "EventType", "Image",
+                "SourceImage", "TargetImage", "TargetObject", "ProcessId",
+                "TargetProcessId", "User", "AccountName", "AccountDomain",
+                "DomainName", "UtcTime"):
+        if isinstance(row.get(key), (str, int)):
+            metadata[key] = row[key]
+    for line in row["Message"].splitlines():
+        if ":" in line:
+            label, value = line.split(":", 1)
+            label, value = label.strip().replace(" ", ""), value.strip()
+            if label in {"AccountName", "AccountDomain", "DomainName", "User", "Image",
+                         "SourceImage", "TargetImage", "ProcessId", "TargetProcessId",
+                         "TargetObject", "EventType", "UtcTime"} and value:
+                metadata.setdefault(label, value)
     return stamp,"WINDOWS_EVENT",None,None,row["Message"],metadata
 
 
@@ -142,6 +157,20 @@ def parse(data, kind, zone, options):
         yield 1,locator,stamp,clock,"EMAIL_DECLARED_SEND",actor,target,message,metadata
         return
     if kind=="ZEEK_CONN":
+        if data.lstrip().startswith(b"#separator"):
+            for n, start, end, text in lines(data):
+                if text.startswith("#") or not text.strip():
+                    continue
+                # Parse the complete header/data stream once below; this branch
+                # is kept separate so each event retains its physical locator.
+            parsed = zeek_ascii([(n, text) for n, _, _, text in lines(data)])
+            by_number = dict(parsed)
+            for n, start, end, text in lines(data):
+                if n in by_number:
+                    row = by_number[n]
+                    stamp,clock,event_type,actor,target,message,metadata = zeek(row)
+                    yield n,dict(first_line=n,last_line=n,byte_start=start,byte_end=end),stamp,clock,event_type,actor,target,message,metadata
+            return
         for n,start,end,text in lines(data):
             stamp,clock,event_type,actor,target,message,metadata=zeek(json_document(text,exact=True))
             yield n,dict(first_line=n,last_line=n,byte_start=start,byte_end=end),stamp,clock,event_type,actor,target,message,metadata
@@ -166,13 +195,17 @@ def derive_native(data, manifest, recipe, digest):
         raise ValueError("Untrusted native parser recipe")
     kind=recipe["source_type"]
     zone=recipe["timezone"]
-    if NATIVE.get(kind)!=recipe["parser"] or (zone is not None and not isinstance(zone,str)):
+    accepted_parsers = {NATIVE.get(kind)}
+    if kind == "ZEEK_CONN":
+        accepted_parsers.add("zeek-conn-jsonl-v1")
+    if recipe["parser"] not in accepted_parsers or (zone is not None and not isinstance(zone,str)):
         raise ValueError("Unsupported native parser")
     events=[]
     case,acquisition=manifest["case_id"],manifest["evidence_id"]
     for n,locator,stamp,clock,event_type,actor,target,message,details in parse(data,kind,zone,recipe["options"]):
         check_record(len(events)+1)
-        if len(events)>=MAX_RECORDS:
+        record_limit = MAX_ZEEK_RECORDS if kind == "ZEEK_CONN" else MAX_RECORDS
+        if len(events)>=record_limit:
             raise ValueError("Native record limit exceeded")
         if clock.endswith("-00:00"):
             raise ValueError("Unknown UTC offset")

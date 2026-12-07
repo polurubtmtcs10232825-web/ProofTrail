@@ -3,6 +3,36 @@
   "scope": "Completed engineering and development measurements through audit closure; no independent final validation.",
   "experiments": [
     {
+      "id": "phase3-mlx-qwen-baseline",
+      "status": "completed_development_negative",
+      "configuration": "Qwen3-1.7B MLX-LM 0.32.2, held-out synthetic validation scenarios fm-s021..fm-s024, 8 cases, greedy generation, max_tokens=180",
+      "model_revision": "Qwen/Qwen3-1.7B (Hugging Face revision recorded in local cache metadata)",
+      "measurements": {"structured_valid": 0, "cases": 8, "mean_seconds": 7.460625, "peak_rss_bytes": 2677227520},
+      "negative_result": "All outputs were runtime-successful but failed the required structured envelope; raw outputs showed schema drift.",
+      "artifacts": ["training_runs/prooftrail-fm-v1/base-eval.json"],
+      "entrypoints": ["mlx_lm.generate", "training/forensic_dataset.py"]
+    },
+    {
+      "id": "phase3-mlx-qwen-smoke",
+      "status": "completed_development",
+      "configuration": "Qwen3-1.7B MLX-LM 0.32.2 LoRA, 4 layers, rank 8, batch 1, max sequence 512, gradient checkpointing, 20 iterations",
+      "measurements": {"initial_validation_loss": 4.945, "iteration_10_validation_loss": 3.384, "iteration_20_validation_loss": 1.417, "structured_valid_after": 0, "evaluation_cases": 8},
+      "adapter_sha256": "9ac3080f1956d1649f66fc9cf4eeccefc79e105bc6f5b8bf74ce270f21cead09",
+      "artifacts": ["training_runs/prooftrail-fm-v1/smoke-adapter/adapters.safetensors", "training_runs/prooftrail-fm-v1/smoke-eval.json"],
+      "negative_result": "Loss decreased, but held-out structured validity remained 0/8.",
+      "entrypoints": ["mlx_lm.lora", "training/forensic_dataset.py"]
+    },
+    {
+      "id": "phase4-mlx-qwen-full",
+      "status": "completed_development_negative",
+      "configuration": "Qwen3-1.7B MLX-LM 0.32.2 LoRA, 4 layers, rank 8, batch 1, max sequence 512, gradient checkpointing, 150 iterations",
+      "measurements": {"iteration_1_validation_loss": 5.225, "iteration_25_validation_loss": 1.175, "iteration_50_validation_loss": 0.479, "iteration_75_validation_loss": 0.226, "iteration_100_validation_loss": 0.093, "iteration_125_validation_loss": 0.081, "iteration_150_validation_loss": 0.057, "structured_valid_base": 0, "structured_valid_adapted": 0, "evaluation_cases": 8, "mean_seconds_base": 7.460625, "mean_seconds_adapted": 7.824875},
+      "adapter_sha256": "640c1d4decfcd88f2c61bb6d1a1234bbde6b7de3da824ff1763286243bb47793",
+      "artifacts": ["training_runs/prooftrail-fm-v1/full-adapter/adapters.safetensors", "training_runs/prooftrail-fm-v1/full-eval.json"],
+      "negative_result": "Training completed and loss fell sharply, but no improvement in held-out structured validity was demonstrated; no promotion decision is made.",
+      "entrypoints": ["mlx_lm.lora", "training/forensic_dataset.py"]
+    },
+    {
       "id": "phase4-structured",
       "status": "completed_historical",
       "configuration": "Matched ungated and gated structured control, 27 exact positive opportunities",
